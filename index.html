@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1117">
+<title>KalshiBTC — hourly Bitcoin settlement probabilities</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%2216%22 fill=%22%23f7931a%22/%3E%3C/svg%3E">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">₿</span> KalshiBTC</div>
+  <div class="hdr-stat"><div class="lbl">BTC spot <span class="tag proxy">Coinbase · proxy</span></div><div class="val orange" id="hdrSpot">—</div></div>
+  <div class="hdr-stat hide-sm"><div class="lbl">BRTI estimate <span class="tag">proxy + basis</span></div><div class="val" id="hdrBrti">—</div></div>
+  <div class="hdr-stat"><div class="lbl" id="hdrHourLbl">Hour settles in</div><div class="val mono" id="hdrCountdown">—</div></div>
+  <div class="chips" id="chips"></div>
+</header>
+<div id="whatifBanner" class="banner hidden"></div>
+<nav class="tabs" id="tabs">
+  <button data-page="price">Price</button>
+  <button data-page="updown">Up / Down</button>
+  <button data-page="ladder">Ladder</button>
+  <button data-page="m15">15-Min</button>
+  <button data-page="trends">Trends</button>
+  <button data-page="track">Track record</button>
+  <button data-page="tools">Alerts &amp; What-if</button>
+  <button data-page="model">Model &amp; Settings</button>
+</nav>
+<main>
+<!-- 1. HOURLY PRICE -->
+<section class="page" id="page-price">
+  <div class="grid2">
+    <div class="card hero">
+      <div class="muted">Predicted settlement · BRTI 60-s average before <b id="pHourLabel">—</b> ET</div>
+      <div class="big orange" id="pMedian">—</div>
+      <div class="kv"><span>Likely range (25–75%)</span><b id="pIQR">—</b></div>
+      <div class="kv"><span>Wide range (10–90%)</span><b id="pP1090">—</b></div>
+      <div class="kv"><span>Kalshi-implied median</span><b id="pKalshiMed">—</b></div>
+      <div class="countdown"><span class="muted">Time left</span> <span class="mono" id="pCountdown">—</span></div>
+      <div class="small muted" id="pNotes"></div>
+    </div>
+    <div class="card"><h3>Inputs right now</h3><div id="pStats" class="stats"></div></div>
+  </div>
+  <div class="card">
+    <div class="chart-head">
+      <h3>BTC price <span class="tag proxy">Coinbase · proxy</span></h3>
+      <div class="seg" id="rangeBtns"><button data-r="1H">1H</button><button data-r="3H">3H</button><button data-r="1D">1D</button><button data-r="1M">1M</button></div>
+    </div>
+    <div class="overlays" id="overlays">
+      <label><input type="checkbox" data-ov="ema"> EMA 20</label>
+      <label><input type="checkbox" data-ov="reg"> Regression trend</label>
+      <label><input type="checkbox" data-ov="dayOpen"> Today's open (ET)</label>
+      <label><input type="checkbox" data-ov="base"> Prev-hour BRTI</label>
+      <label><input type="checkbox" data-ov="cone"> Prediction range to settlement</label>
+      <label><input type="checkbox" data-ov="brti"> BRTI 15-min settlements</label>
+    </div>
+    <div class="chart-wrap tall"><canvas id="priceChart"></canvas></div>
+  </div>
+  <div class="grid2">
+    <div class="card" id="lockCard"></div>
+    <div class="card rec" id="recPrice"></div>
+  </div>
+</section>
+
+<!-- 2. UP / DOWN -->
+<section class="page" id="page-updown">
+  <div class="card">
+    <div class="chart-head"><h3>Will BTC finish the hour higher?</h3>
+      <div class="seg" id="baseSel"><button data-base="prev">vs prev-hour BRTI avg</button><button data-base="live">vs live price</button></div></div>
+    <div class="grid2 tight">
+      <div class="hero2"><div class="muted" id="udBaseLbl">—</div><div class="big" id="udRating">—</div><div class="muted small">Overall rating = combined chance the settlement finishes at or above the baseline</div></div>
+      <div id="udParts" class="stats"></div>
+    </div>
+  </div>
+  <div class="trend-grid" id="udTrends"></div>
+  <div class="grid2">
+    <div class="card"><h3>Trend probabilities (chance of finishing above the live price)</h3><div class="chart-wrap"><canvas id="udChart"></canvas></div></div>
+    <div class="card rec" id="recUD"></div>
+  </div>
+</section>
+
+<!-- 3. LADDER -->
+<section class="page" id="page-ladder">
+  <div class="card">
+    <div class="chart-head"><h3>Chance the settlement ends at or above each $100 level</h3>
+      <div class="ladder-ctl"><button id="ladMinus">− $500</button><span id="ladRange" class="mono">±$500</span><button id="ladPlus">+ $500</button>
+      <label class="small"><input type="checkbox" id="ladCompare"> Compare with Kalshi</label></div></div>
+    <div class="chart-wrap"><canvas id="ladderChart"></canvas></div>
+    <div class="legend small"><span class="sw" style="background:#f7931a"></span>Model P(≥ level) <span class="sw" style="background:#58a6ff"></span>Kalshi mid <span class="sw" style="background:#3fb950"></span>Blended</div>
+  </div>
+  <div class="card"><div class="table-wrap"><table class="tbl" id="ladderTable"></table></div><div class="small muted" id="ladNote"></div></div>
+  <div class="card rec" id="recLadder"></div>
+</section>
+
+<!-- 4. 15-MIN (Mispria-style terminal) -->
+<section class="page" id="page-m15">
+  <div class="term-top">
+    <div class="card tcell"><div class="lbl">Time left</div><div class="big mono" id="mTime">—</div><div class="small muted" id="mWindow">—</div></div>
+    <div class="card tcell"><div class="lbl">Side with most edge</div><div class="big" id="mSide">—</div><div class="small" id="mSideWhy">—</div></div>
+    <div class="card tcell"><div class="lbl">Model vs buy price</div><div id="mVs" class="vs"></div></div>
+  </div>
+  <div class="card"><h3>Metrics</h3><div class="metric-grid" id="mMetrics"></div></div>
+  <div class="grid2">
+    <div class="card"><h3>Model vs market over this window <span class="small muted">P(Up)</span></h3><div class="chart-wrap"><canvas id="mVsChart"></canvas></div><div class="legend small"><span class="sw" style="background:#f7931a"></span>Model <span class="sw" style="background:#58a6ff"></span>Kalshi mid</div></div>
+    <div class="card"><h3>Spot vs settlement feed</h3><div class="chart-wrap"><canvas id="mFeedChart"></canvas></div><div class="legend small"><span class="sw" style="background:#f7931a"></span>Coinbase spot (proxy) <span class="sw" style="background:#d2a8ff"></span>BRTI 60-s averages (Kalshi settlements) <span class="sw" style="background:#8b949e"></span>Price to beat</div></div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h3>Where the settlement can finish</h3><div class="chart-wrap"><canvas id="mDistChart"></canvas></div><div class="legend small"><span class="sw" style="background:#3fb950"></span>Up (≥ price to beat) <span class="sw" style="background:#f85149"></span>Down</div></div>
+    <div class="card"><h3>Settings</h3>
+      <div class="form">
+        <label>Distribution <select id="mFamily"><option value="normal">Normal (lognormal)</option><option value="student">Fat-tailed (Student-t)</option></select></label>
+        <label>Student-t degrees of freedom <input type="number" id="mNu" min="2.5" max="30" step="0.5"></label>
+        <label>Volatility window <select id="mVolWin"><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option></select></label>
+      </div>
+      <div class="small muted" id="mNotes"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 5. TRENDS -->
+<section class="page" id="page-trends">
+  <div class="card" id="trendCombined"></div>
+  <div class="trend-grid big-cards" id="trendCards"></div>
+  <div class="grid2">
+    <div class="card"><h3>Up frequency by clock hour (ET) <span class="tag proxy">30 days · Coinbase</span></h3><div class="chart-wrap"><canvas id="todUp"></canvas></div></div>
+    <div class="card"><h3>Typical hourly move by clock hour (ET) <span class="tag proxy">30 days · Coinbase</span></h3><div class="chart-wrap"><canvas id="todVol"></canvas></div></div>
+  </div>
+</section>
+
+<!-- 6. TRACK RECORD -->
+<section class="page" id="page-track">
+  <div class="card" id="trSummary"></div>
+  <div class="grid2">
+    <div class="card"><h3>Calibration: predicted vs actual</h3><div class="chart-wrap"><canvas id="relChart"></canvas></div><div class="small muted" id="relNote"></div></div>
+    <div class="card"><h3>Replay a past hour</h3><select id="replaySel"></select>
+      <div class="chart-wrap short"><canvas id="replayChart"></canvas></div>
+      <div class="chart-wrap short"><canvas id="replayProb"></canvas></div>
+      <div class="small" id="replayInfo"></div></div>
+  </div>
+  <div class="card"><h3>Past hours</h3><div class="table-wrap"><table class="tbl" id="trTable"></table></div></div>
+  <div class="card"><h3>Live log (predictions this browser recorded)</h3><div class="table-wrap"><table class="tbl" id="liveLog"></table></div></div>
+</section>
+
+<!-- 7. ALERTS & WHAT-IF -->
+<section class="page" id="page-tools">
+  <div class="grid2">
+    <div class="card"><h3>Alerts</h3>
+      <div class="form">
+        <label>When <select id="alType">
+          <option value="ratingAbove">Overall rating (finish higher) is at or above</option>
+          <option value="ratingBelow">Overall rating (finish higher) is at or below</option>
+          <option value="levelAbove">P(≥ level) is at or above</option>
+          <option value="edge">A Kalshi side has edge after fees at or above (pts)</option>
+          <option value="side">Recommended side becomes</option>
+        </select></label>
+        <label id="alValWrap">Threshold (%) <input type="number" id="alVal" value="65" step="1"></label>
+        <label id="alLevelWrap" class="hidden">Level ($) <input type="number" id="alLevel" step="100"></label>
+        <label id="alSideWrap" class="hidden">Side <select id="alSide"><option>YES</option><option>NO</option></select></label>
+        <button id="alAdd" class="primary">Add alert</button>
+        <button id="alNotif">Enable browser notifications</button>
+      </div>
+      <div id="alList"></div>
+    </div>
+    <div class="card"><h3>What-if</h3>
+      <div class="form">
+        <label>BTC moves by ($) before the hour ends <input type="number" id="wiMove" value="0" step="50"></label>
+        <input type="range" id="wiSlider" min="-1500" max="1500" step="25" value="0">
+        <label>Minutes left (blank = real time) <input type="number" id="wiMin" min="0" max="60" step="1" placeholder="real"></label>
+        <button id="wiApply" class="primary">Apply what-if</button> <button id="wiReset">Reset</button>
+      </div>
+      <div id="wiOut"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 8. MODEL & SETTINGS -->
+<section class="page" id="page-model">
+  <div class="grid2">
+    <div class="card prose" id="modelText"></div>
+    <div class="card"><h3>Settings</h3>
+      <div class="form" id="settingsForm">
+        <label>Distribution <select data-s="family"><option value="normal">Normal (lognormal)</option><option value="student">Fat-tailed (Student-t)</option></select></label>
+        <label>Student-t degrees of freedom <input type="number" data-s="nu" min="2.5" max="30" step="0.5"></label>
+        <label>Realized-vol window <select data-s="volWin"><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option></select></label>
+        <label>Weight on realized vol vs this clock hour's typical vol <input type="number" data-s="volW" min="0" max="1" step="0.05"></label>
+        <label><input type="checkbox" data-s="useBasis"> Add BRTI–Coinbase basis (from Kalshi settlements)</label>
+        <label><input type="checkbox" data-s="useCal"> Apply calibration (fitted on past hours)</label>
+        <label>Kalshi weight when trends agree / are neutral <input type="number" data-s="wMktAgree" min="0" max="1" step="0.05"></label>
+        <label>Kalshi weight when trends disagree with Kalshi <input type="number" data-s="wMktDisagree" min="0" max="1" step="0.05"></label>
+        <label>Edge uses <select data-s="edgeMode"><option value="blend">Blended probability (conservative)</option><option value="model">Model only</option></select></label>
+        <label>Noise threshold (probability points) <input type="number" data-s="noisePts" min="0" max="20" step="0.5"></label>
+        <label>Contracts per order (for fee rounding) <input type="number" data-s="contracts" min="1" step="1"></label>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+<div id="toasts"></div>
+<footer class="foot small muted">Not financial advice. Kalshi settles on the CF Benchmarks BRTI 60-second average; Coinbase prices here are a proxy. <span id="footData"></span></footer>
+<script src="js/util.js"></script>
+<script src="js/data.js"></script>
+<script src="js/model.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

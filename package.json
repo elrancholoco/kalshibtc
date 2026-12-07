@@ -1,0 +1,13 @@
+{
+  "name": "kalshibtc",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Hourly and 15-minute Bitcoin settlement probabilities for Kalshi KXBTCD / KXBTC15M",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
