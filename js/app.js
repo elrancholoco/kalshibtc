@@ -26,7 +26,7 @@
   async function loadHistory() {
     const now = Math.floor(Date.now() / 1000);
     try {
-      const c1 = await D.candles(60, now - 6 * 3600, now);
+      const c1 = await D.candles(60, now - 8 * 3600, now);
       const h1 = await D.candles(3600, now - 30 * 86400, now);
       const c5 = await D.candles(300, now - 14 * 86400, now);
       st.c1 = c1; st.c5 = c5; st.h1 = h1; st.clock = M.clockVol(h1); setErr('cbHist', null);
@@ -433,6 +433,62 @@
       <table class="tbl" style="margin-top:10px"><tr><th>Level</th><th>P(≥ level), what-if</th></tr>${c.rows.slice().reverse().map(r => `<tr><td>$${r.level.toLocaleString()}</td><td>${U.pct(r.pModel)}</td></tr>`).join('')}</table>
       <div class="small muted">What-if numbers are model-only: Kalshi prices are not moved with the hypothetical.</div>`;
   }
+
+  // ---------- 6H / 15-min history table ----------
+  function chgFmt(pct) {
+    if (pct == null || !isFinite(pct)) return { cls: '', txt: '—' };
+    const s = pct.toFixed(2);
+    if (s === '0.00' || s === '-0.00') return { cls: 'chg-flat', txt: '0.00%' };
+    return pct > 0 ? { cls: 'chg-up', txt: '+' + s + '%' } : { cls: 'chg-down', txt: s + '%' };
+  }
+  function h6Rows() {
+    const now = Date.now() / 1000;
+    const last = Math.floor(now / 900) * 900; // last completed 15-min mark (:00/:15/:30/:45)
+    const marks = [];
+    for (let i = 0; i <= 24; i++) marks.push(last - i * 900); // 25 marks so the oldest of 24 has a previous
+    const prices = marks.map(t => D.settlementProxy(st.c1, t));
+    const rows = [];
+    const livePx = st.spot != null ? st.spot : null;
+    if (livePx != null && prices[0] != null) {
+      rows.push({ live: true, end: last + 900, endPx: livePx, prevPx: prices[0], pct: (livePx - prices[0]) / prices[0] * 100 });
+    }
+    for (let i = 0; i < 24; i++) {
+      const endPx = prices[i], prevPx = prices[i + 1];
+      const pct = (endPx != null && prevPx != null && prevPx !== 0) ? (endPx - prevPx) / prevPx * 100 : null;
+      rows.push({ live: false, end: marks[i], endPx, prevPx, pct });
+    }
+    return rows;
+  }
+  function renderH6() {
+    if (!st.c1.length) {
+      $('h6Summary').textContent = 'Waiting for Coinbase 1-minute candles…';
+      $('h6Table').innerHTML = '';
+      $('h6Note').textContent = '';
+      return;
+    }
+    const rows = h6Rows();
+    const done = rows.filter(r => !r.live);
+    const signed = done.map(r => chgFmt(r.pct));
+    const nUp = signed.filter(s => s.cls === 'chg-up').length;
+    const nDown = signed.filter(s => s.cls === 'chg-down').length;
+    const nFlat = signed.filter(s => s.cls === 'chg-flat').length;
+    const abs = done.filter(r => r.pct != null && isFinite(r.pct)).map(r => Math.abs(r.pct));
+    const avgAbs = abs.length ? abs.reduce((s, x) => s + x, 0) / abs.length : null;
+    const missing = done.filter(r => r.endPx == null || r.pct == null).length;
+    $('h6Summary').innerHTML = `<b>${nUp} up</b> · <b>${nDown} down</b>${nFlat ? ` · ${nFlat} unchanged` : ''} · avg absolute move <b>${avgAbs != null ? avgAbs.toFixed(2) + '%' : '—'}</b> across ${done.length} completed blocks${missing ? ` <span class="muted">(${missing} incomplete)</span>` : ''}`;
+    const head = '<tr><th>Block end</th><th>Ending price</th><th>Prev block</th><th>% change</th></tr>';
+    const body = rows.map(r => {
+      const ch = chgFmt(r.pct);
+      const time = r.live
+        ? `In progress <span class="tag">live</span> · ends ${U.fmtNyTime(r.end)} ET`
+        : `${U.fmtNyTime(r.end)} ET`;
+      const cls = (r.live ? 'live ' : '') + (ch.cls || '');
+      return `<tr class="${cls}"><td>${time}</td><td>${U.usd(r.endPx)}</td><td>${U.usd(r.prevPx)}</td><td class="${ch.cls}">${ch.txt}</td></tr>`;
+    }).join('');
+    $('h6Table').innerHTML = head + body;
+    $('h6Note').innerHTML = 'Ending price is a proxy for Kalshi’s BRTI 60-second average at each :00 / :15 / :30 / :45 mark (America/New_York). Coinbase does not publish 1-second prices, so each completed block uses the <b>OHLC4</b> average (open + high + low + close) / 4 of the Coinbase 1-minute candle immediately before the mark — the bar starting 60 seconds earlier. The live row uses the latest Coinbase spot versus the last completed block. Newest blocks are first; 25 marks are fetched so the oldest of the 24 completed rows has a previous value. Not official BRTI.';
+  }
+
   // ---------- model text ----------
   function renderModelText() {
     $('modelText').innerHTML = `<h3>How KalshiBTC works</h3>
@@ -452,7 +508,7 @@
     const p = S.page;
     try {
       if (p === 'price') renderPrice(c); else if (p === 'updown') renderUpDown(c); else if (p === 'ladder') renderLadder(c);
-      else if (p === 'm15') renderM15(); else if (p === 'trends') renderTrends(c); else if (p === 'tools') { renderWhatIf(c); }
+      else if (p === 'm15') renderM15(); else if (p === 'h6') renderH6(); else if (p === 'trends') renderTrends(c); else if (p === 'tools') { renderWhatIf(c); }
       else if (p === 'model') renderModelText();
     } catch (e) { console.error(e); }
     checkAlerts(c); logLive(c);

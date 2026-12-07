@@ -1,6 +1,6 @@
 # KalshiBTC
 
-Hourly (and 15-minute) Bitcoin settlement probabilities for Kalshi's KXBTCD / KXBTC15M markets.
+Hourly (and 15-minute) Bitcoin settlement probabilities for Kalshi's KXBTCD / KXBTC15M markets. Includes a 6-hour table of 15-minute ending prices and percent changes (Coinbase OHLC4 as a BRTI 60-second-average proxy).
 Static HTML/CSS/JS, no build step, no external libraries. A tiny Node server serves the files and a read-only Kalshi proxy.
 
 **Deploy:** see [DEPLOY.md](DEPLOY.md) for step-by-step Render and Railway instructions.

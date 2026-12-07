@@ -22,6 +22,7 @@
   <button data-page="updown">Up / Down</button>
   <button data-page="ladder">Ladder</button>
   <button data-page="m15">15-Min</button>
+  <button data-page="h6">6H Table</button>
   <button data-page="trends">Trends</button>
   <button data-page="track">Track record</button>
   <button data-page="tools">Alerts &amp; What-if</button>
@@ -115,6 +116,19 @@
       </div>
       <div class="small muted" id="mNotes"></div>
     </div>
+  </div>
+</section>
+
+
+<!-- 4b. 6H TABLE (15-min history) -->
+<section class="page" id="page-h6">
+  <div class="card">
+    <div class="chart-head">
+      <h3>Last 6 hours · 15-minute endings <span class="tag proxy">BRTI proxy: Coinbase 60-second average</span></h3>
+    </div>
+    <div class="small" id="h6Summary">Loading…</div>
+    <div class="table-wrap" style="margin-top:10px"><table class="tbl" id="h6Table"></table></div>
+    <div class="small muted" id="h6Note"></div>
   </div>
 </section>
 

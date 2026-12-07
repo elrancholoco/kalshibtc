@@ -119,5 +119,16 @@
       return { t: c.end_period_ts, p };
     }).filter(x => x.p != null);
   };
+
+  // Proxy for Kalshi's BRTI 60-second average at unix mark ts.
+  // Coinbase Exchange does not publish 1-second bars, so use OHLC4 of the
+  // 1-minute candle whose open is ts-60 (the minute immediately before the mark).
+  D.ohlc4 = b => (b.open + b.high + b.low + b.close) / 4;
+  D.settlementProxy = function (candles, markTs) {
+    const start = markTs - 60;
+    const b = Array.isArray(candles) ? candles.find(c => c.t === start) : (candles && candles.get ? candles.get(start) : null);
+    return b ? D.ohlc4(b) : null;
+  };
+
   KB.D = D;
 })(window.KB);
