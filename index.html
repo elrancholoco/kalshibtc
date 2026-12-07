@@ -126,6 +126,7 @@
     <div class="es-item"><div class="es-lbl">Spot</div><div class="es-val" id="esSpot">—</div><div class="small muted" id="esSpotSub">Coinbase live</div></div>
     <div class="es-item"><div class="es-lbl">15min</div><div class="es-val" id="es15">—</div><div class="small muted" id="es15Sub"></div></div>
     <div class="es-item"><div class="es-lbl">Hour</div><div class="es-val" id="esH1">—</div><div class="small muted" id="esH1Sub"></div></div>
+    <div class="es-item es-method"><div class="es-lbl">Forecast method</div><select id="endStripMethod"></select></div>
   </div>
   <div class="card">
     <div class="chart-head">
@@ -136,15 +137,47 @@
       </div>
     </div>
     <div class="overlays" id="endPolySel" style="margin-bottom:6px">
-      <span class="muted">Polynomial</span>
+      <span class="muted">Lines</span>
+      <label><input type="checkbox" data-line="spot"> Spot (no change)</label>
+      <label><input type="checkbox" data-line="trend"> Price + small trend</label>
       <label><input type="checkbox" data-poly="3"> 3rd</label>
       <label><input type="checkbox" data-poly="4"> 4th</label>
       <label><input type="checkbox" data-poly="5"> 5th</label>
       <label><input type="checkbox" data-poly="6"> 6th</label>
+      <label><input type="checkbox" id="endBands"> Probability bands (50% / 80%)</label>
+    </div>
+    <div class="overlays" style="margin-bottom:6px">
+      <span class="muted">Trend</span>
+      <label class="muted">lookback <select id="endLook"></select></label>
+      <label class="muted">strength <select id="endDamp"><option value="0.2">0.2 light</option><option value="0.3">0.3</option><option value="0.4">0.4 default</option><option value="0.5">0.5 strong</option></select></label>
+      <label class="muted">vol scale <select id="endVolScale"><option value="0.8">0.8×</option><option value="1">1.0× (default)</option><option value="1.2">1.2×</option><option value="1.5">1.5×</option></select></label>
     </div>
     <div class="chart-wrap endchart"><canvas id="endChart"></canvas></div>
     <div class="legend small" id="endLegend"></div>
     <div class="small muted" id="endChartNote"></div>
+  </div>
+  <div class="card" id="endProb">
+    <div class="chart-head"><h3>Probability ranges <span class="tag proxy">vol model around the trend forecast</span></h3></div>
+    <div class="small" id="endProbHead"></div>
+    <div class="grid2" style="margin-top:8px">
+      <div><div class="small muted" id="endProb15Title"></div><div class="table-wrap"><table class="tbl endprob" id="endProb15"></table></div></div>
+      <div><div class="small muted" id="endProbH1Title"></div><div class="table-wrap"><table class="tbl endprob" id="endProbH1"></table></div></div>
+    </div>
+    <div class="small muted" id="endProbNote"></div>
+  </div>
+  <div class="card" id="endBt">
+    <div class="chart-head">
+      <h3>Backtest <span class="tag proxy">walk-forward, Coinbase 1-min</span></h3>
+      <div class="overlays">
+        <label class="muted">Window <select id="btHours"></select></label>
+        <label class="muted">Lead <select id="btLead"></select></label>
+        <button id="btRun">Run backtest</button>
+      </div>
+    </div>
+    <div class="small" id="btStatus">Not run yet. Press <b>Run backtest</b> (uses the Interval above; the hourly 96 h window loads about 125 h of 1-minute candles first).</div>
+    <div class="bt-bar"><div id="btProg"></div></div>
+    <div class="table-wrap"><table class="tbl bttbl" id="btTable"></table></div>
+    <div class="small muted" id="btNote"></div>
   </div>
   <div class="card">
     <div class="chart-head">
@@ -239,6 +272,7 @@
 <script src="js/util.js"></script>
 <script src="js/data.js"></script>
 <script src="js/model.js"></script>
+<script src="js/forecast.js"></script>
 <script src="js/charts.js"></script>
 <script src="js/app.js"></script>
 </body>

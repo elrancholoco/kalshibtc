@@ -99,3 +99,15 @@ input[type=range]{padding:0}
 .endstrip .es-val{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.2}
 .endstrip .es-item{min-width:120px}
 .endstrip .up{color:var(--green)}.endstrip .down{color:var(--red)}
+
+.endstrip .es-method{margin-left:auto}.endstrip select{margin-top:2px}
+.endprob td,.endprob th{padding:4px 7px}
+.endprob tr.near td{background:#1f1a10}
+.endprob td.pos{color:var(--green);font-weight:650}.endprob td.neg{color:var(--muted)}
+.bt-bar{height:4px;background:#21262d;border-radius:2px;margin:6px 0;overflow:hidden}.bt-bar #btProg{height:100%;width:0;background:var(--orange);transition:width .15s}
+.bttbl th{cursor:pointer;user-select:none}.bttbl th.sorted::after{content:" ▾"}.bttbl th.sorted.asc::after{content:" ▴"}
+.bttbl td:first-child,.bttbl th:first-child{text-align:left}
+.bttbl tr.best td{background:#14261a}.bttbl tr.best td:first-child{box-shadow:inset 3px 0 0 var(--green);font-weight:650}
+.bttbl td.bc{color:var(--green);font-weight:700}
+.bttbl tr.volrow td{border-top:1px dashed var(--line)}
+button#btRun{background:var(--orange);color:#000;border:0;border-radius:8px;padding:7px 12px;font-weight:700;cursor:pointer}button#btRun:disabled{opacity:.5}

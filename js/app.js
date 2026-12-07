@@ -3,11 +3,12 @@
   const { U, D, M, C } = KB; const $ = id => document.getElementById(id);
   // ---------- settings ----------
   const DEFAULTS = { family: 'normal', nu: 4, volWin: 60, volW: 0.5, useBasis: true, useCal: true, wMktAgree: 0.7, wMktDisagree: 0.4, edgeMode: 'blend', noisePts: 2, contracts: 100,
-    baseline: 'prev', ladderHalf: 500, compare: true, range: '3H', overlays: { ema: true, reg: false, dayOpen: true, base: true, cone: true, brti: false }, m15Family: 'normal', m15VolWin: 30, endPoly: [3, 4], endInterval: 'm15', endHist: { m15: 6, h1: 24 }, page: 'price' };
+    baseline: 'prev', ladderHalf: 500, compare: true, range: '3H', overlays: { ema: true, reg: false, dayOpen: true, base: true, cone: true, brti: false }, m15Family: 'normal', m15VolWin: 30, endPoly: [3, 4], endInterval: 'm15', endHist: { m15: 6, h1: 24 }, endLines: { spot: false, trend: true }, endBands: true, endStripMethod: 'trend', trendLook: { m15: 45, h1: 180 }, trendDamp: 0.4, volScale: 1, btHours: { m15: 24, h1: 96 }, page: 'price' };
   const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('kbtc.settings') || '{}'));
   S.overlays = Object.assign({}, DEFAULTS.overlays, S.overlays || {});
   if (!Array.isArray(S.endPoly) || !S.endPoly.length) S.endPoly = DEFAULTS.endPoly.slice();
   S.endHist = Object.assign({}, DEFAULTS.endHist, S.endHist || {});
+  S.endLines = Object.assign({}, DEFAULTS.endLines, S.endLines || {}); S.trendLook = Object.assign({}, DEFAULTS.trendLook, S.trendLook || {}); S.btHours = Object.assign({}, DEFAULTS.btHours, S.btHours || {});
   if (S.page === 'h6') S.page = 'endings'; // old route alias
   const pageFromHash = () => { let p = location.hash.slice(1); if (p === 'h6') p = 'endings'; return p; }; // #h6 is an alias for #endings
   const save = () => localStorage.setItem('kbtc.settings', JSON.stringify(S));
@@ -454,19 +455,42 @@
 
   // Older 1-minute candles (beyond the 26 h held in st.c1) are loaded lazily for the 96 h hourly table / long graphs.
   // They are real 1-minute bars, so hourly endings use exactly the same OHLC4 rule as the 15-minute endings (no approximation).
-  async function ensureLong() {
-    const now = Math.floor(Date.now() / 1000);
-    if (st.longBusy || (st.longAt && now - st.longAt < 3600)) return;
+  async function ensureLong(hours) {
+    hours = Math.max(hours || 100, st.longWant || 100); st.longWant = hours;
+    if (st.longBusy) return;
+    const now = Math.floor(Date.now() / 1000), needFrom = now - hours * 3600, toEdge = now - 20 * 3600;
+    const needBack = st.longFrom == null || needFrom < st.longFrom - 120;
+    const staleFwd = st.longTo != null && toEdge - st.longTo > 3600;
+    if (!needBack && !staleFwd) return;
+    if (st.longRetry && now < st.longRetry) return;
     st.longBusy = true;
     try {
       const have = st.cLong || new Map();
-      const from = have.size ? Math.max(...[...have.keys()].slice(-1)) + 60 : now - 100 * 3600;
-      const rows = await D.candles(60, Math.max(from, now - 100 * 3600), now - 20 * 3600);
-      for (const b of rows) have.set(b.t, b);
-      for (const k of have.keys()) if (k < now - 100 * 3600) have.delete(k);
-      st.cLong = have; st.longAt = now; st.longErr = null;
-    } catch (e) { st.longErr = e.message; st.longAt = now - 3300; /* retry in ~5 min */ }
+      if (needBack) {
+        const rows = await D.candles(60, needFrom, st.longFrom != null ? st.longFrom : toEdge);
+        for (const b of rows) have.set(b.t, b);
+        if (st.longTo == null) st.longTo = toEdge;
+        st.longFrom = needFrom;
+      }
+      if (staleFwd) {
+        const rows = await D.candles(60, st.longTo, toEdge);
+        for (const b of rows) have.set(b.t, b);
+        st.longTo = toEdge;
+      }
+      for (const k of have.keys()) if (k < now - 135 * 3600) have.delete(k);
+      st.cLong = have; st.longErr = null;
+    } catch (e) { st.longErr = e.message; st.longRetry = now + 300; }
     st.longBusy = false; tick();
+  }
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  async function loadLongFor(hours) { // resolves true once >= `hours` of 1-minute history are cached
+    for (let i = 0; i < 400; i++) {
+      await ensureLong(hours);
+      if (!st.longBusy && st.longFrom != null && st.longFrom <= Date.now() / 1000 - hours * 3600 + 300) return true;
+      if (st.longErr) return false;
+      await sleep(400);
+    }
+    return false;
   }
   // Merged 1-minute bar map (long history + live window); rebuilt only when the data changes.
   function endBars() {
@@ -521,6 +545,31 @@
     const ylabels = ygrid.filter(v => Math.round(v) % step === 0);
     return { ygrid, ylabels, step };
   }
+  // ---------- forecasts ----------
+  const F = KB.F;
+  const endLook = iv => { const v = +((S.trendLook || {})[iv]); return v > 0 ? v : F.DEF.look[iv]; };
+  const endDamp = () => (S.trendDamp != null && isFinite(+S.trendDamp)) ? +S.trendDamp : F.DEF.damp;
+  const endVolScale = () => (+S.volScale > 0 ? +S.volScale : 1);
+  const fmtLook = m => m >= 120 ? (m / 60) + ' h' : m + ' min';
+  function endBarSeries(hours) { // 1-minute closes only (x = bar start + 60), ascending
+    const t0 = Date.now() / 1000 - hours * 3600, arr = [];
+    for (const b of endBars().values()) if (b.t + 60 >= t0) arr.push([b.t + 60, b.close]);
+    arr.sort((a, b) => a[0] - b[0]); return arr;
+  }
+  // Forecast of the price at closeTs from `id` (spot|trend|p3..p6), using only data available now.
+  function endForecast(iv, id, closeTs, histHours) {
+    const nowS = Date.now() / 1000, hist = histHours || F.DEF.hist[iv];
+    const bars = endBarSeries(Math.max(hist, F.DEF.volWin[iv] / 60 + 0.2));
+    const spot = st.spot != null ? st.spot : (bars.length ? bars[bars.length - 1][1] : null);
+    if (spot == null || bars.length < 20) return { v: null, sigma: NaN, spot };
+    const bx = bars.map(p => p[0]), by = bars.map(p => p[1]);
+    const sigma = F.sigmaMin(bx, by, F.DEF.volWin[iv]) * endVolScale();
+    const xs = bx.slice(), ys = by.slice(); if (st.spot != null) { xs.push(nowS); ys.push(st.spot); }
+    const v = F.center(id, { xs, ys, tf: nowS, close: closeTs, spot, look: endLook(iv), damp: endDamp(), hist, sigmaMin: sigma });
+    return { v, sigma, spot };
+  }
+  const END_LINE_STYLE = { spot: { color: '#8b949e', name: 'Spot (no change)' }, trend: { color: '#58a6ff', name: 'Price + small trend' } };
+
   function renderEndChart() {
     const canvas = $('endChart'); if (!canvas) return;
     const wrap = canvas.parentElement;
@@ -537,6 +586,7 @@
     }
     const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
     const lo = Math.min(...ys), hi = Math.max(...ys), R = Math.max(hi - lo, 100);
+    const spotNow = st.spot != null ? st.spot : ys[ys.length - 1];
 
     const orders = (S.endPoly || []).map(Number).filter(n => n >= 3 && n <= 6).sort((a, b) => a - b);
     const fits = [];
@@ -544,10 +594,8 @@
       const fit = U.polyfit(xs, ys, deg); const stl = POLY_STYLE[deg];
       if (!fit || !stl) continue;
       const r2 = U.r2(ys, xs.map(x => U.polyval(fit, x)));
-      const closeVal = U.polyval(fit, close);
-      fits.push({ deg, fit, stl, r2, closeVal });
+      fits.push({ deg, fit, stl, r2, closeVal: U.polyval(fit, close) });
     }
-    // y-range: actuals plus fitted curves; projections only widen the axis when they stay within +-60% of the actual range (otherwise they are clipped)
     let ylo = lo, yhi = hi;
     const inBand = v => v >= lo - 0.6 * R && v <= hi + 0.6 * R;
     for (const f of fits) {
@@ -557,6 +605,21 @@
       for (const p of f.proj) { ylo = Math.min(ylo, p[1]); yhi = Math.max(yhi, p[1]); }
       f.hist = []; const nH = Math.min(300, pts.length);
       for (let i = 0; i <= nH; i++) { const x = t0 + (nowS - t0) * i / nH; f.hist.push([x, U.polyval(f.fit, x)]); }
+    }
+    // spot / trend forecast lines and probability bands (centred on the trend forecast)
+    const trend = endForecast(iv, 'trend', close, hours);
+    const lines = S.endLines || {};
+    const simple = [];
+    if (lines.spot) simple.push({ id: 'spot', v: spotNow });
+    if (lines.trend && trend.v != null) simple.push({ id: 'trend', v: trend.v });
+    for (const l of simple) { ylo = Math.min(ylo, l.v); yhi = Math.max(yhi, l.v); }
+    let bands = [], bandTxt = '';
+    if (S.endBands !== false && trend.v != null && isFinite(trend.sigma)) {
+      const bb = F.bands(spotNow, trend.v, nowS, close, trend.sigma, 30);
+      bands = [{ pts: bb.b80, color: 'rgba(88,166,255,0.10)' }, { pts: bb.b50, color: 'rgba(88,166,255,0.20)' }];
+      for (const p of bb.b80) { ylo = Math.min(ylo, p[1]); yhi = Math.max(yhi, p[2]); }
+      const e80 = bb.b80[bb.b80.length - 1], e50 = bb.b50[bb.b50.length - 1];
+      bandTxt = `<span class="sw" style="background:rgba(88,166,255,0.45)"></span> Bands at close: 50% ${U.usd(e50[1], 0)}–${U.usd(e50[2], 0)} · 80% ${U.usd(e80[1], 0)}–${U.usd(e80[2], 0)} <span class="muted">(σ ${(trend.sigma * 100).toFixed(3)}%/√min, ${F.DEF.volWin[iv]}-min realized vol × ${endVolScale()})</span>`;
     }
     const padY = Math.max(50, (yhi - ylo) * 0.04);
     let ymin = Math.floor((ylo - padY) / 100) * 100, ymax = Math.ceil((yhi + padY) / 100) * 100;
@@ -568,7 +631,6 @@
     const plotH = (wrap ? (parseInt(wrap.style.height, 10) || height) : height) - padTB;
     const { ygrid, ylabels } = dollarTicks(ymin, ymax, plotH);
 
-    // x ticks on whole ET hours (every whole hour as grid; labels thinned on ET-hour multiples when crowded)
     const span = close - t0;
     const hoursT = [];
     for (let t = Math.ceil(t0 / 3600) * 3600; t <= close + 1e-6; t += 3600) hoursT.push(t);
@@ -582,6 +644,13 @@
     const series = [{ pts, color: C.COL.orange, width: 1.5, label: 'Coinbase 1-min', fill: 'rgba(247,147,26,0.07)' }];
     const legend = ['<span class="sw" style="background:#f7931a"></span> Coinbase 1-min close'];
     const plabels = [];
+    for (const l of simple) {
+      const stl = END_LINE_STYLE[l.id];
+      series.push({ pts: [[nowS, spotNow], [close, l.v]], color: stl.color, width: 2, dash: [5, 4], label: stl.name, noTip: true });
+      plabels.push({ x: close, y: l.v, text: U.usd(l.v, 0), color: stl.color });
+      const chg = (l.v - spotNow) / spotNow * 100;
+      legend.push(`<span class="sw" style="background:${stl.color}"></span> ${stl.name} · <b>${U.usd(l.v, 0)}</b> at close <span class="muted">(${chg >= 0 ? '+' : ''}${chg.toFixed(2)}% vs spot${l.id === 'trend' ? `, ${fmtLook(endLook(iv))} lookback, strength ${endDamp()}` : ''})</span>`);
+    }
     for (const f of fits) {
       series.push({ pts: f.hist, color: f.stl.color, width: 1.7, label: `${f.stl.name} fit`, noTip: false });
       if (f.proj.length > 1) series.push({ pts: f.proj, color: f.stl.color, width: 2, dash: [5, 4], label: `${f.stl.name} proj`, noTip: true });
@@ -589,9 +658,10 @@
       const off = inBand(f.closeVal) ? '' : ' <span class="muted">(off-scale)</span>';
       legend.push(`<span class="sw" style="background:${f.stl.color}"></span> ${f.stl.name} · R² ${f.r2.toFixed(3)} · <b>${U.usd(f.closeVal, 0)}</b> at close${off}`);
     }
+    if (bandTxt) legend.push(bandTxt);
     legend.push('<span class="muted">solid = fit over history, dashed = projection to close</span>');
     C.line(canvas, {
-      series, xmin: t0, xmax: close, ymin, ymax,
+      series, bands, xmin: t0, xmax: close, ymin, ymax,
       ygrid, ylabels,
       xticks: hoursT, xgrid: hoursT, xlabels,
       vlines: [{ x: close, color: '#8b949e', dash: [2, 3], label: `Close ${U.fmtNyTime(close)} ET`, align: 'right' }, { x: nowS, color: 'rgba(247,147,26,0.45)', dash: [2, 4] }],
@@ -601,21 +671,15 @@
       pad: { l: 28, r: 84, t: 10, b: 24 }
     });
     $('endLegend').innerHTML = legend.map(x => `<span style="white-space:nowrap">${x}</span>`).join('');
-    $('endChartNote').textContent = `Actuals are Coinbase BTC-USD 1-minute closes plus the live spot (a proxy for BRTI). Each polynomial is a least-squares fit over the displayed ${hours}-hour history, then extrapolated to the ${iv === 'h1' ? 'end of the current hour' : 'end of the current 15-minute block'} (${U.fmtNyTime(close)} ET); the dotted orange line is now. Higher orders extrapolate wildly — treat projections as illustrative, not a forecast. Times are America/New_York; y-axis ticks sit on whole $100 levels (thinned when the range is wide).`;
+    $('endChartNote').textContent = `Actuals are Coinbase BTC-USD 1-minute closes plus the live spot (a proxy for BRTI). Polynomials are least-squares fits over the displayed ${hours}-hour history, extrapolated to the ${iv === 'h1' ? 'end of the current hour' : 'end of the current 15-minute block'} (${U.fmtNyTime(close)} ET); the dotted orange line is now. Higher orders extrapolate wildly — see the backtest below. “Price + small trend” = spot plus ${endDamp()}× an exponentially weighted ${fmtLook(endLook(iv))} slope, capped at 1σ. Bands: lognormal from realized 1-minute volatility scaled to the time left, with the 60-second BRTI averaging shrinking the variance at the close (the horizon is cut by 40 s). Times are America/New_York; y-axis ticks sit on whole $100 levels (thinned when the range is wide).`;
   }
 
-  // Projected close of the current contract from the lowest selected polynomial order (default 3rd).
-  // Independent of the graph's interval dropdown: always computes both the 15-min and the hourly projection,
-  // each fit over that interval's default history (6 h for 15 min, 24 h for hourly) of 1-minute closes + live spot.
+  // Strip: Spot / 15min / Hour using the selected method (default Price + small trend), independent of the interval dropdown.
   function endProjection(step) {
-    const hours = END_HIST_DEFAULT[step === 3600 ? 'h1' : 'm15'];
-    const nowS = Date.now() / 1000, close = Math.floor(nowS / step) * step + step;
-    const sel = (S.endPoly || []).map(Number).filter(n => n >= 3 && n <= 6).sort((a, b) => a - b);
-    const deg = sel.length ? sel[0] : 3;
-    const pts = endPricePts(hours);
-    if (pts.length < 10) return { close, deg, v: null };
-    const fit = U.polyfit(pts.map(p => p[0]), pts.map(p => p[1]), deg);
-    return { close, deg, v: fit ? U.polyval(fit, close) : null };
+    const iv = step === 3600 ? 'h1' : 'm15', nowS = Date.now() / 1000, close = Math.floor(nowS / step) * step + step;
+    const id = S.endStripMethod || 'trend';
+    const f = endForecast(iv, id, close);
+    return { close, id, v: f.v };
   }
   function renderEndStrip() {
     const spot = st.spot;
@@ -627,13 +691,160 @@
       const pc = (pr.v - spot) / spot * 100, ch = chgFmt(pc);
       el.textContent = U.usd(pr.v, 0);
       el.className = 'es-val ' + (ch.cls === 'chg-up' ? 'up' : ch.cls === 'chg-down' ? 'down' : '');
-      sub.innerHTML = `close ${U.fmtNyTime(pr.close)} ET · <span class="${ch.cls === 'chg-up' ? 'green' : ch.cls === 'chg-down' ? 'red' : ''}">${ch.txt}</span> vs spot · ${POLY_STYLE[pr.deg].name} order`;
+      sub.innerHTML = `close ${U.fmtNyTime(pr.close)} ET · <span class="${ch.cls === 'chg-up' ? 'green' : ch.cls === 'chg-down' ? 'red' : ''}">${ch.txt}</span> vs spot · ${U.esc(F.methodName(pr.id))}`;
     }
+  }
+
+  // ---------- probability ranges (vol model around the trend forecast, vs Kalshi quotes) ----------
+  function edgeCell(p, m) { // best side after the taker fee (same fee code as the other pages)
+    if (!m) return { txt: '—', cls: 'neg' };
+    const opts = [];
+    if (m.yesAsk > 0 && m.yesAsk < 1) opts.push({ side: 'Yes', e: p - m.yesAsk - U.takerFeePerContract(m.yesAsk, S.contracts, 1) });
+    if (m.noAsk > 0 && m.noAsk < 1) opts.push({ side: 'No', e: (1 - p) - m.noAsk - U.takerFeePerContract(m.noAsk, S.contracts, 1) });
+    if (!opts.length) return { txt: '—', cls: 'neg' };
+    opts.sort((a, b) => b.e - a.e); const b = opts[0];
+    return b.e > 0 ? { txt: `${U.pts(b.e)} ${b.side}`, cls: 'pos' } : { txt: `${U.pts(b.e)} ${b.side}`, cls: 'neg' };
+  }
+  function probTable(rows, dist, center) {
+    const head = '<tr><th>Strike</th><th>P(above)</th><th>Yes bid / ask</th><th>Market</th><th>Edge after fee</th></tr>';
+    const body = rows.map(r => {
+      const p = dist.probAbove(r.K), m = r.mkt, pm = m ? D.marketProb(m) : null, e = edgeCell(p, m);
+      const q = m && (m.yesBid > 0 || m.yesAsk > 0) ? `${U.cents(m.yesBid)} / ${U.cents(m.yesAsk)}` : '—';
+      return `<tr class="${Math.abs(r.K - center) === r.minD ? 'near' : ''}"><td>${U.usd(r.K, 0)}${r.tag ? ` <span class="tag">${r.tag}</span>` : ''}</td><td><b>${U.pct(p, 1)}</b></td><td>${q}</td><td>${pm != null ? U.pct(pm, 0) : '—'}</td><td class="${e.cls}">${e.txt}</td></tr>`;
+    }).join('');
+    return head + body;
+  }
+  function renderEndProb() {
+    const nowS = Date.now() / 1000, basis = S.useBasis && st.basis ? st.basis.v : 0;
+    if (st.spot == null || !st.c1.length) { $('endProbHead').textContent = 'Waiting for prices…'; return; }
+    const out = [];
+    // ---- 15-minute contract (KXBTC15M) ----
+    {
+      const c15 = Math.floor(nowS / 900) * 900 + 900, T = c15 - nowS, f = endForecast('m15', 'trend', c15);
+      const mkt = st.m15 && Math.abs(st.m15.close - c15) < 2 ? st.m15 : null;
+      $('endProb15Title').innerHTML = `<b>15-min contract</b> · closes ${U.fmtNyTime(c15)} ET · ${U.fmtCountdown(T)} left`;
+      if (f.v == null || !isFinite(f.sigma)) { $('endProb15').innerHTML = ''; }
+      else {
+        let locked = null; if (T < 60) { const w = st.samples.filter(x => x.t >= c15 - 60); if (w.length) locked = U.mean(w.map(x => x.p)) + basis; }
+        const center = f.v + basis, dist = F.dist(center, f.sigma, T, locked);
+        const inc = F.DEF.strikeInc.m15, base = Math.round(center / inc) * inc, rows = [];
+        for (let k = -2; k <= 2; k++) rows.push({ K: base + k * inc, mkt: null, tag: 'model' });
+        if (mkt && mkt.floor) rows.push({ K: mkt.floor, mkt, tag: 'Kalshi' });
+        rows.sort((a, b) => b.K - a.K); const minD = Math.min(...rows.map(r => Math.abs(r.K - center))); rows.forEach(r => r.minD = minD);
+        $('endProb15').innerHTML = probTable(rows, dist, center);
+        out.push(`15-min: centre ${U.usd(center, 0)}, 1σ ≈ ±${U.usd(dist.sigmaUsd, 0)}${mkt ? '' : ' · Kalshi 15-min quote unavailable, round strikes are model-only'}`);
+      }
+    }
+    // ---- hourly contract (KXBTCD) ----
+    {
+      let cH = Math.floor(nowS / 3600) * 3600 + 3600;
+      if (st.hourly && st.hourly.strikeTs > nowS && Math.abs(st.hourly.strikeTs - cH) < 3600 * 1.5) cH = st.hourly.strikeTs;
+      const T = cH - nowS, f = endForecast('h1', 'trend', cH);
+      $('endProbH1Title').innerHTML = `<b>Hourly contract</b> · closes ${U.fmtNyTime(cH)} ET · ${U.fmtCountdown(T)} left`;
+      if (f.v == null || !isFinite(f.sigma)) { $('endProbH1').innerHTML = ''; }
+      else {
+        let locked = null; if (T < 60) { const w = st.samples.filter(x => x.t >= cH - 60); if (w.length) locked = U.mean(w.map(x => x.p)) + basis; }
+        const center = f.v + basis, dist = F.dist(center, f.sigma, T, locked);
+        let rows, live = false;
+        if (st.hourly && st.hourly.markets && st.hourly.markets.length) {
+          live = true;
+          rows = st.hourly.markets.slice().sort((a, b) => Math.abs(a.level - center) - Math.abs(b.level - center)).slice(0, 9).map(m => ({ K: m.level, mkt: m, tag: '' }));
+        } else {
+          const inc = F.DEF.strikeInc.h1, base = Math.round(center / inc) * inc; rows = [];
+          for (let k = -4; k <= 4; k++) rows.push({ K: base + k * inc, mkt: null, tag: 'model' });
+        }
+        rows.sort((a, b) => b.K - a.K); const minD = Math.min(...rows.map(r => Math.abs(r.K - center))); rows.forEach(r => r.minD = minD);
+        $('endProbH1').innerHTML = probTable(rows, dist, center);
+        out.push(`Hourly: centre ${U.usd(center, 0)}, 1σ ≈ ±${U.usd(dist.sigmaUsd, 0)}${live ? '' : ' · Kalshi hourly strikes unavailable — showing the vol model for round $100 strikes (model-only)'}`);
+      }
+    }
+    $('endProbHead').innerHTML = out.join(' &nbsp;·&nbsp; ');
+    $('endProbNote').innerHTML = `Model: lognormal around the <b>Price + small trend</b> forecast${basis ? ` (shifted by the BRTI−Coinbase basis ${U.signed(basis, 2)})` : ''}, volatility = realized 1-minute vol (60 min for the 15-min contract, 180 min for hourly) × ${endVolScale()}, scaled to the time left. Kalshi settles on the 60-second BRTI average, so the effective horizon is T − 40 s, and in the last minute the already-known seconds are locked in. “Market” = Kalshi mid-implied probability; edge = model P − ask − taker fee (${S.contracts} contracts), best side shown; the highlighted row is the strike nearest the forecast. Quotes come through the app’s /kalshi proxy. Not financial advice.`;
+  }
+
+  // ---------- backtest ----------
+  const BT_HOURS = { m15: [6, 12, 24], h1: [24, 48, 96] }, BT_HOURS_DEFAULT = { m15: 24, h1: 96 };
+  const bt = { token: 0, run: null, label: '', sort: { key: 'mae', asc: true }, running: false };
+  const btHours = () => { const iv = endIv(), v = +((S.btHours || {})[iv]); return BT_HOURS[iv].includes(v) ? v : BT_HOURS_DEFAULT[iv]; };
+  async function runEndBacktest() {
+    if (bt.running) { bt.token++; bt.running = false; $('btRun').textContent = 'Run backtest'; $('btStatus').textContent = 'Cancelled.'; return; }
+    const iv = endIv(), hours = btHours(), job = ++bt.token;
+    bt.running = true; $('btRun').textContent = 'Cancel'; $('btProg').style.width = '0%';
+    $('btStatus').textContent = `Loading ${Math.round(hours + F.DEF.hist[iv] + 3)} h of Coinbase 1-minute candles (cached after the first run)…`;
+    const ok = await loadLongFor(Math.ceil(hours + F.DEF.hist[iv] + 3));
+    if (job !== bt.token) return;
+    if (!ok) { bt.running = false; $('btRun').textContent = 'Run backtest'; $('btStatus').innerHTML = `<span class="red">Could not load enough history${st.longErr ? ': ' + U.esc(st.longErr) : ''}. Try again shortly.</span>`; return; }
+    const arr = []; for (const b of endBars().values()) arr.push(b); arr.sort((a, b) => a.t - b.t);
+    const map = endBars();
+    const cfg = { mode: iv, xs: arr.map(b => b.t + 60), ys: arr.map(b => b.close), endAt: C => { const b = map.get(C - 60); return b ? D.ohlc4(b) : null; },
+      nowTs: Math.floor(Date.now() / 1000), hours, look: endLook(iv), damp: endDamp(), volScale: endVolScale() };
+    const run = F.Backtest(cfg);
+    bt.run = run; bt.label = `${iv === 'h1' ? 'Hourly' : '15-minute'} contracts · last ${hours} h · ${run.total} forecasts · trend ${fmtLook(cfg.look)} × ${cfg.damp} · vol × ${cfg.volScale} · run ${U.fmtNyTime(Date.now() / 1000)} ET`;
+    bt.iv = iv; fillBtLead();
+    const chunk = () => {
+      if (job !== bt.token) return;
+      const fin = run.step(12);
+      $('btProg').style.width = (run.done / run.total * 100).toFixed(0) + '%';
+      $('btStatus').textContent = fin ? '' : `Running… ${run.done} / ${run.total} forecasts`;
+      renderBt();
+      if (!fin) setTimeout(chunk, 0); else { bt.running = false; $('btRun').textContent = 'Run backtest'; renderBt(); }
+    };
+    chunk();
+  }
+  function fillBtLead() {
+    const iv = bt.iv || endIv(), cur = $('btLead').value || 'all';
+    $('btLead').innerHTML = '<option value="all">All leads</option>' + F.DEF.leads[iv].map(L => `<option value="${L}">${L} min before close</option>`).join('');
+    $('btLead').value = [...$('btLead').options].some(o => o.value === cur) ? cur : 'all';
+  }
+  function renderBt() {
+    const run = bt.run; if (!run) return;
+    const rows = run.table($('btLead').value || 'all');
+    const pointRows = rows.filter(r => !r.vol && r.n);
+    const minOf = (arr, k) => { const v = arr.map(r => r[k]).filter(x => x != null && isFinite(x)); return v.length ? Math.min(...v) : null; };
+    const maxOf = (arr, k) => { const v = arr.map(r => r[k]).filter(x => x != null && isFinite(x)); return v.length ? Math.max(...v) : null; };
+    const volRows = rows.filter(r => r.vol && r.n);
+    const best = { mae: minOf(pointRows, 'mae'), maePct: minOf(pointRows, 'maePct'), rmse: minOf(pointRows, 'rmse'), hit: maxOf(pointRows, 'hit'), vsSpot: maxOf(pointRows, 'vsSpot'), brier: minOf(volRows, 'brier'), ll: minOf(volRows, 'll') };
+    const cov = (r, k, tgt) => r[k] == null ? null : Math.abs(r[k] - tgt);
+    const bc50 = Math.min(...volRows.map(r => cov(r, 'c50', 50)).filter(x => x != null)), bc80 = Math.min(...volRows.map(r => cov(r, 'c80', 80)).filter(x => x != null));
+    const cols = [['name', 'Method'], ['mae', 'MAE $'], ['maePct', 'MAE %'], ['rmse', 'RMSE $'], ['hit', 'Direction hit'], ['vsSpot', 'MAE vs Spot'], ['brier', 'Brier'], ['ll', 'Log loss'], ['c50', '50% band cover'], ['c80', '80% band cover'], ['n', 'n']];
+    const sk = bt.sort.key, asc = bt.sort.asc;
+    const val = (r, k) => k === 'name' ? r.name : (r[k] == null || !isFinite(r[k]) ? null : r[k]);
+    const sorted = rows.slice().sort((a, b) => { const x = val(a, sk), y = val(b, sk); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * (asc ? 1 : -1); });
+    const bestRow = pointRows.length ? pointRows.reduce((a, b) => b.mae < a.mae ? b : a) : null;
+    const f = (x, d) => x == null || !isFinite(x) ? '—' : x.toFixed(d);
+    const cell = (r, k) => {
+      if (r.n === 0) return '—';
+      switch (k) {
+        case 'mae': return r.vol ? '—' : U.usd(r.mae, 0);
+        case 'maePct': return r.vol ? '—' : f(r.maePct, 3) + '%';
+        case 'rmse': return r.vol ? '—' : U.usd(r.rmse, 0);
+        case 'hit': return r.vol || r.hit == null ? '—' : (r.hit * 100).toFixed(0) + '%';
+        case 'vsSpot': return r.vol || r.vsSpot == null ? '—' : (r.vsSpot >= 0 ? '+' : '') + r.vsSpot.toFixed(1) + '%';
+        case 'brier': return r.vol ? f(r.brier, 4) : '—';
+        case 'll': return r.vol ? f(r.ll, 4) : '—';
+        case 'c50': return r.vol ? f(r.c50, 0) + '%' : '—';
+        case 'c80': return r.vol ? f(r.c80, 0) + '%' : '—';
+        case 'n': return String(r.n);
+      }
+    };
+    const isBest = (r, k) => {
+      if (r.n === 0) return false;
+      if (k === 'c50') return r.vol && cov(r, 'c50', 50) === bc50;
+      if (k === 'c80') return r.vol && cov(r, 'c80', 80) === bc80;
+      return best[k] != null && r[k] != null && Math.abs(r[k] - best[k]) < 1e-12 && (['brier', 'll'].includes(k) ? r.vol : !r.vol);
+    };
+    $('btTable').innerHTML = '<tr>' + cols.map(([k, n]) => `<th data-k="${k}" class="${sk === k ? 'sorted' + (asc ? ' asc' : '') : ''}">${n}</th>`).join('') + '</tr>' +
+      sorted.map(r => `<tr class="${r === bestRow ? 'best' : ''}${r.vol ? ' volrow' : ''}">` + cols.map(([k]) => k === 'name' ? `<td>${U.esc(r.name)}${r === bestRow ? ' <span class="tag ok">best MAE</span>' : ''}</td>` : `<td class="${isBest(r, k) ? 'bc' : ''}">${cell(r, k)}</td>`).join('') + '</tr>').join('');
+    document.querySelectorAll('#btTable th').forEach(th => th.onclick = () => { const k = th.dataset.k; bt.sort = { key: k, asc: bt.sort.key === k ? !bt.sort.asc : (k === 'hit' || k === 'vsSpot' ? false : true) }; renderBt(); });
+    const skipTxt = run.skipped ? ` · ${run.skipped} skipped (missing candles)` : '';
+    if (!bt.running) $('btStatus').innerHTML = `<b>${U.esc(bt.label)}</b>${skipTxt}${bestRow ? ` · <b class="green">Best: ${U.esc(bestRow.name)}</b> (MAE ${U.usd(bestRow.mae, 0)} / ${f(bestRow.maePct, 3)}%${bestRow.vsSpot != null && bestRow.id !== 'spot' ? `, ${bestRow.vsSpot >= 0 ? '+' : ''}${bestRow.vsSpot.toFixed(1)}% vs Spot` : ''})` : ''}`;
+    $('btNote').innerHTML = `Each block close is forecast at the lead times in the Lead menu (${run.leads.join(', ')} min before close) using <b>only</b> 1-minute closes up to that moment (the “spot” is the last 1-minute close; polynomials fit the default ${F.DEF.hist[bt.iv || endIv()]}-hour history; trend and vol use the settings above). The target is the settlement proxy at the close (OHLC4 of the Coinbase 1-minute bar before the mark). MAE/RMSE are in dollars and % of the ending; direction hit = forecast and outcome move the same way versus the spot at forecast time (n/a for Spot, which never calls a direction; unchanged outcomes excluded). The vol model is scored on P(ending above strike) for 5 round strikes around the spot-at-forecast-time (±$${F.DEF.strikeInc[bt.iv || endIv()]} steps): lower Brier / log loss is better (always saying 50% scores Brier 0.25 / log loss 0.693); band cover should be near 50% and 80%. The vol model uses realized volatility only (no clock-hour blend, no calibration, no BRTI basis). Past performance is no guarantee. Click a column header to sort.`;
   }
 
   function renderEnd() {
     renderEndStrip();
     renderEndChart();
+    renderEndProb();
     const iv = endIv(), step = endStep();
     if (!st.c1.length) {
       $('endSummary').textContent = 'Waiting for Coinbase 1-minute candles…';
@@ -710,7 +921,20 @@
     });
     const fillEndHist = () => { const iv = endIv(); $('endInterval').value = iv; $('endHist').innerHTML = END_HIST[iv].map(h => `<option value="${h}">${h} h${h === END_HIST_DEFAULT[iv] ? ' (default)' : ''}</option>`).join(''); $('endHist').value = String(endHist()); };
     fillEndHist();
-    $('endInterval').onchange = e => { S.endInterval = e.target.value === 'h1' ? 'h1' : 'm15'; save(); fillEndHist(); tick(); };
+    const fillEndLook = () => { const iv = endIv(); $('endLook').innerHTML = (iv === 'h1' ? [120, 180, 240] : [30, 45, 60]).map(m => `<option value="${m}">${fmtLook(m)}${m === F.DEF.look[iv] ? ' (default)' : ''}</option>`).join(''); $('endLook').value = String(endLook(iv)); };
+    const fillBtHours = () => { const iv = endIv(); $('btHours').innerHTML = BT_HOURS[iv].map(h => `<option value="${h}">${h} h${h === BT_HOURS_DEFAULT[iv] ? ' (default)' : ''}</option>`).join(''); $('btHours').value = String(btHours()); };
+    fillEndLook(); fillBtHours(); fillBtLead();
+    $('endInterval').onchange = e => { S.endInterval = e.target.value === 'h1' ? 'h1' : 'm15'; save(); fillEndHist(); fillEndLook(); fillBtHours(); tick(); };
+    $('endLook').onchange = e => { S.trendLook = Object.assign({}, S.trendLook, { [endIv()]: +e.target.value }); save(); tick(); };
+    $('endDamp').value = String(endDamp()); $('endDamp').onchange = e => { S.trendDamp = +e.target.value; save(); tick(); };
+    $('endVolScale').value = String(endVolScale()); $('endVolScale').onchange = e => { S.volScale = +e.target.value; save(); tick(); };
+    $('endBands').checked = S.endBands !== false; $('endBands').onchange = e => { S.endBands = e.target.checked; save(); tick(); };
+    document.querySelectorAll('#endPolySel [data-line]').forEach(i => { i.checked = !!(S.endLines || {})[i.dataset.line]; i.onchange = () => { S.endLines = Object.assign({}, S.endLines, { [i.dataset.line]: i.checked }); save(); tick(); }; });
+    $('endStripMethod').innerHTML = F.METHODS.map(m => `<option value="${m.id}">${m.name}</option>`).join(''); $('endStripMethod').value = S.endStripMethod || 'trend';
+    $('endStripMethod').onchange = e => { S.endStripMethod = e.target.value; save(); tick(); };
+    $('btHours').onchange = e => { S.btHours = Object.assign({}, S.btHours, { [endIv()]: +e.target.value }); save(); };
+    $('btLead').onchange = () => renderBt();
+    $('btRun').onclick = runEndBacktest;
     $('endHist').onchange = e => { S.endHist = Object.assign({}, S.endHist, { [endIv()]: +e.target.value }); save(); tick(); };
     document.querySelectorAll('#baseSel button').forEach(b => b.onclick = () => { S.baseline = b.dataset.base; save(); tick(); });
     $('ladMinus').onclick = () => { S.ladderHalf = Math.max(500, S.ladderHalf - 500); save(); tick(); };
