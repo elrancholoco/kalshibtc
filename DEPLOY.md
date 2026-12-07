@@ -40,7 +40,7 @@ git init
 git add .
 git commit -m "KalshiBTC deploy package"
 git branch -M main
-git remote add origin https://github.com/YOUR_USER/YOUR_REPO.git
+git remote add origin https://github.com/elrancholoco/kalshibtc.git
 git push -u origin main
 ```
 
@@ -78,7 +78,7 @@ Facts below are from [Render's free-tier docs](https://render.com/docs/free) and
 
 After the repo is public, you can add the button in the README (a placeholder is already there) and open:
 
-`https://render.com/deploy?repo=https://github.com/YOUR_USER/YOUR_REPO`
+`https://render.com/deploy?repo=https://github.com/elrancholoco/kalshibtc`
 
 That reads `render.yaml` and walks you through creating the service.
 

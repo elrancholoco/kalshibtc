@@ -5,9 +5,9 @@ Static HTML/CSS/JS, no build step, no external libraries. A tiny Node server ser
 
 **Deploy:** see [DEPLOY.md](DEPLOY.md) for step-by-step Render and Railway instructions.
 
-<!-- Replace YOUR_USER/YOUR_REPO with your public GitHub repo after you push this package.
+<!-- Replace elrancholoco/kalshibtc with your public GitHub repo after you push this package.
      The button will not work until that public URL exists. -->
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/YOUR_USER/YOUR_REPO)
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/elrancholoco/kalshibtc)
 
 ## Run locally
 
