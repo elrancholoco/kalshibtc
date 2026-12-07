@@ -74,6 +74,43 @@ window.KB = window.KB || {};
   U.ema = function (vals, n) { const k = 2 / (n + 1); const out = []; let e = null; for (const v of vals) { e = e == null ? v : v * k + e * (1 - k); out.push(e); } return out; };
   U.linreg = function (xs, ys) { const n = xs.length; if (n < 2) return null; const mx = U.mean(xs), my = U.mean(ys); let sxy = 0, sxx = 0; for (let i = 0; i < n; i++) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) ** 2; } const b = sxx ? sxy / sxx : 0; return { a: my - b * mx, b }; };
 
+  // Least-squares polynomial: y ≈ sum_{k=0..deg} a_k * ((x-x0)/sx)^k
+  U.solve = function (A, b) {
+    const n = b.length; const M = A.map((row, i) => row.slice().concat([b[i]]));
+    for (let k = 0; k < n; k++) {
+      let piv = k; for (let i = k + 1; i < n; i++) if (Math.abs(M[i][k]) > Math.abs(M[piv][k])) piv = i;
+      [M[k], M[piv]] = [M[piv], M[k]];
+      if (Math.abs(M[k][k]) < 1e-18) return null;
+      for (let i = k + 1; i < n; i++) { const f = M[i][k] / M[k][k]; for (let j = k; j <= n; j++) M[i][j] -= f * M[k][j]; }
+    }
+    const x = Array(n).fill(0);
+    for (let i = n - 1; i >= 0; i--) { let s = M[i][n]; for (let j = i + 1; j < n; j++) s -= M[i][j] * x[j]; x[i] = s / M[i][i]; }
+    return x;
+  };
+  U.polyfit = function (xs, ys, deg) {
+    const m = xs.length; if (m < deg + 1 || deg < 1) return null;
+    const x0 = U.mean(xs); let v = 0; for (const x of xs) v += (x - x0) * (x - x0); const sx = Math.sqrt(v / m) || 1;
+    const p = deg + 1, ATA = Array.from({ length: p }, () => Array(p).fill(0)), ATy = Array(p).fill(0);
+    for (let i = 0; i < m; i++) {
+      const u = (xs[i] - x0) / sx; const row = new Array(p); let up = 1;
+      for (let k = 0; k < p; k++) { row[k] = up; up *= u; }
+      for (let r = 0; r < p; r++) { ATy[r] += row[r] * ys[i]; for (let c = 0; c < p; c++) ATA[r][c] += row[r] * row[c]; }
+    }
+    const coeff = U.solve(ATA, ATy); if (!coeff) return null;
+    return { coeff, x0, sx, deg };
+  };
+  U.polyval = function (fit, x) {
+    const u = (x - fit.x0) / fit.sx; let y = 0, up = 1;
+    for (const a of fit.coeff) { y += a * up; up *= u; }
+    return y;
+  };
+  U.r2 = function (ys, yhat) {
+    const my = U.mean(ys); let ssRes = 0, ssTot = 0;
+    for (let i = 0; i < ys.length; i++) { const d = ys[i] - yhat[i]; ssRes += d * d; const t = ys[i] - my; ssTot += t * t; }
+    return ssTot < 1e-18 ? 1 : 1 - ssRes / ssTot;
+  };
+
+
   // ---------- Kalshi fee (verified from Kalshi fee schedule, eff. July 7 2026) ----------
   // taker fee = roundup(M * 0.07 * C * P * (1-P)) to the centicent ($0.0001); M = series fee_multiplier (1 for KXBTCD / KXBTC15M)
   U.takerFeePerContract = function (P, C, M) {

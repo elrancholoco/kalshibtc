@@ -3,9 +3,10 @@
   const { U, D, M, C } = KB; const $ = id => document.getElementById(id);
   // ---------- settings ----------
   const DEFAULTS = { family: 'normal', nu: 4, volWin: 60, volW: 0.5, useBasis: true, useCal: true, wMktAgree: 0.7, wMktDisagree: 0.4, edgeMode: 'blend', noisePts: 2, contracts: 100,
-    baseline: 'prev', ladderHalf: 500, compare: true, range: '3H', overlays: { ema: true, reg: false, dayOpen: true, base: true, cone: true, brti: false }, m15Family: 'normal', m15VolWin: 30, page: 'price' };
+    baseline: 'prev', ladderHalf: 500, compare: true, range: '3H', overlays: { ema: true, reg: false, dayOpen: true, base: true, cone: true, brti: false }, m15Family: 'normal', m15VolWin: 30, h6Poly: [2, 3], page: 'price' };
   const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('kbtc.settings') || '{}'));
   S.overlays = Object.assign({}, DEFAULTS.overlays, S.overlays || {});
+  if (!Array.isArray(S.h6Poly) || !S.h6Poly.length) S.h6Poly = DEFAULTS.h6Poly.slice();
   const save = () => localStorage.setItem('kbtc.settings', JSON.stringify(S));
   // ---------- state ----------
   const st = { spot: null, spotTs: 0, samples: [], c1: [], c5: [], h1: [], clock: null, bt: null, cal: null, brti: null, hourly: null, m15: null, m15Candles: [], m15Session: [], basis: null, whatIf: null, err: {}, cur: null };
@@ -26,7 +27,7 @@
   async function loadHistory() {
     const now = Math.floor(Date.now() / 1000);
     try {
-      const c1 = await D.candles(60, now - 8 * 3600, now);
+      const c1 = await D.candles(60, now - 26 * 3600, now);
       const h1 = await D.candles(3600, now - 30 * 86400, now);
       const c5 = await D.candles(300, now - 14 * 86400, now);
       st.c1 = c1; st.c5 = c5; st.h1 = h1; st.clock = M.clockVol(h1); setErr('cbHist', null);
@@ -45,7 +46,7 @@
     catch (e) { setErr('spot', e); D.status.coinbase = 'error'; }
   }
   async function pollC1() {
-    try { const rows = await D.latestCandles(60); const m = new Map(st.c1.map(b => [b.t, b])); rows.forEach(b => m.set(b.t, b)); st.c1 = [...m.values()].sort((a, b) => a.t - b.t).slice(-720); setErr('c1', null); }
+    try { const rows = await D.latestCandles(60); const m = new Map(st.c1.map(b => [b.t, b])); rows.forEach(b => m.set(b.t, b)); st.c1 = [...m.values()].sort((a, b) => a.t - b.t).slice(-1620); setErr('c1', null); }
     catch (e) { setErr('c1', e); }
   }
   async function pollKalshi() {
@@ -459,7 +460,99 @@
     }
     return rows;
   }
+
+  const POLY_STYLE = {
+    1: { color: '#58a6ff', dash: [10, 4], name: '1st' },
+    2: { color: '#3fb950', dash: [6, 4], name: '2nd' },
+    3: { color: '#d2a8ff', dash: [4, 3], name: '3rd' },
+    4: { color: '#f85149', dash: [10, 3, 2, 3], name: '4th' },
+    5: { color: '#e3b341', dash: [2, 3], name: '5th' },
+    6: { color: '#39d3c0', dash: [12, 4], name: '6th' }
+  };
+  function h6PricePts() {
+    const nowS = Date.now() / 1000, t0 = nowS - 24 * 3600;
+    const pts = [];
+    // Prefer 1-min closes; backfill older gaps with 5-min closes if needed
+    const have1 = st.c1.filter(b => b.t + 60 >= t0);
+    const first1 = have1.length ? have1[0].t : nowS;
+    if (first1 > t0 + 180 && st.c5.length) {
+      for (const b of st.c5) if (b.t + 300 >= t0 && b.t < first1) pts.push([b.t + 300, b.close]);
+    }
+    for (const b of have1) pts.push([b.t + 60, b.close]);
+    if (st.spot != null) pts.push([nowS, st.spot]);
+    return pts.filter(p => p[0] >= t0);
+  }
+  function dollarTicks(ymin, ymax, plotH) {
+    const ygrid = [];
+    for (let v = ymin; v <= ymax + 1e-9; v += 100) ygrid.push(v);
+    let step = 100;
+    const nAt = s => (ymax - ymin) / s + 1;
+    while (plotH / nAt(step) < 12 && step < 10000) {
+      step = step === 100 ? 200 : step === 200 ? 500 : step === 500 ? 1000 : step * 2;
+    }
+    const ylabels = ygrid.filter(v => Math.round(v) % step === 0);
+    return { ygrid, ylabels, step };
+  }
+  function renderH6Chart() {
+    const canvas = $('h6Chart'); if (!canvas) return;
+    const wrap = canvas.parentElement;
+    const nowS = Date.now() / 1000, t0 = nowS - 24 * 3600;
+    const pts = h6PricePts();
+    if (pts.length < 3) {
+      C.line(canvas, { series: [], empty: 'Waiting for Coinbase prices…' });
+      $('h6Legend').innerHTML = '';
+      $('h6ChartNote').textContent = '';
+      return;
+    }
+    const ys = pts.map(p => p[1]), xs = pts.map(p => p[0]);
+    const lo = Math.min(...ys), hi = Math.max(...ys);
+    const padY = Math.max(50, (hi - lo) * 0.04);
+    let ymin = Math.floor((lo - padY) / 100) * 100, ymax = Math.ceil((hi + padY) / 100) * 100;
+    if (ymin === ymax) { ymin -= 100; ymax += 100; }
+    const nLines = (ymax - ymin) / 100 + 1; // inclusive $100 gridlines
+    const padTB = 34; // matches chart pad t+b (10+24)
+    const height = Math.min(720, Math.max(400, Math.ceil(nLines * 16 + padTB)));
+    if (wrap && Math.abs((parseInt(wrap.style.height, 10) || 0) - height) > 1) wrap.style.height = height + 'px';
+    else if (wrap && !wrap.style.height) wrap.style.height = height + 'px';
+    const plotH = (wrap ? (parseInt(wrap.style.height, 10) || wrap.clientHeight || height) : height) - padTB;
+    const { ygrid, ylabels } = dollarTicks(ymin, ymax, plotH);
+
+    const hours = [];
+    for (let t = Math.ceil(t0 / 3600) * 3600; t <= nowS + 1e-6; t += 3600) hours.push(t);
+    const plotW = (canvas.clientWidth || 800) - 100;
+    let xLabelEvery = 1;
+    while (plotW / Math.max(1, hours.length / xLabelEvery) < 36 && xLabelEvery < 6) xLabelEvery *= 2;
+    const xlabels = hours.filter((_, i) => i % xLabelEvery === 0);
+
+    const series = [{ pts, color: C.COL.orange, width: 1.6, label: 'Coinbase', fill: 'rgba(247,147,26,0.07)' }];
+    const legend = ['<span class="sw" style="background:#f7931a"></span> Coinbase 1-min close'];
+    const orders = (S.h6Poly || []).map(Number).filter(n => n >= 1 && n <= 6).sort((a, b) => a - b);
+    for (const deg of orders) {
+      const fit = U.polyfit(xs, ys, deg);
+      const stl = POLY_STYLE[deg];
+      if (!fit || !stl) continue;
+      const yhat = xs.map(x => U.polyval(fit, x));
+      const r2 = U.r2(ys, yhat);
+      const curve = [];
+      const n = 240;
+      for (let i = 0; i <= n; i++) { const x = t0 + (nowS - t0) * i / n; curve.push([x, U.polyval(fit, x)]); }
+      series.push({ pts: curve, color: stl.color, width: 1.7, dash: stl.dash, label: `${stl.name} · R² ${r2.toFixed(3)}`, noTip: false });
+      legend.push(`<span class="sw" style="background:${stl.color}"></span> ${stl.name} <span class="muted">dashed</span> · R² ${r2.toFixed(3)}`);
+    }
+    C.line(canvas, {
+      series, xmin: t0, xmax: nowS, ymin, ymax,
+      ygrid, ylabels,
+      xticks: hours, xgrid: hours, xlabels,
+      yfmt: v => U.usd(v, 0),
+      xfmt: (t, hover) => hover ? U.fmtNyDateTime(t) : new Date(t * 1000).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric' }),
+      pad: { l: 28, r: 72, t: 10, b: 24 }
+    });
+    $('h6Legend').innerHTML = legend.join(' ');
+    $('h6ChartNote').textContent = 'Actuals are Coinbase BTC-USD closes (1-minute bars; 5-minute only if needed to fill the start of the window), a proxy for BRTI. Trendlines are least-squares polynomials fit to this 24-hour window. Times are America/New_York; y-axis ticks sit on whole $100 levels.';
+  }
+
   function renderH6() {
+    renderH6Chart();
     if (!st.c1.length) {
       $('h6Summary').textContent = 'Waiting for Coinbase 1-minute candles…';
       $('h6Table').innerHTML = '';
@@ -527,6 +620,10 @@
     window.addEventListener('hashchange', () => { const p = location.hash.slice(1); if (p && p !== S.page && $('page-' + p)) showPage(p); });
     document.querySelectorAll('#rangeBtns button').forEach(b => { b.classList.toggle('active', b.dataset.r === S.range); b.onclick = () => { S.range = b.dataset.r; save(); document.querySelectorAll('#rangeBtns button').forEach(x => x.classList.toggle('active', x === b)); tick(); }; });
     document.querySelectorAll('#overlays input').forEach(i => { i.checked = !!S.overlays[i.dataset.ov]; i.onchange = () => { S.overlays[i.dataset.ov] = i.checked; save(); tick(); }; });
+    document.querySelectorAll('#h6PolySel [data-poly]').forEach(i => {
+      i.checked = (S.h6Poly || []).includes(+i.dataset.poly);
+      i.onchange = () => { S.h6Poly = [...document.querySelectorAll('#h6PolySel [data-poly]:checked')].map(x => +x.dataset.poly).sort((a, b) => a - b); save(); tick(); };
+    });
     document.querySelectorAll('#baseSel button').forEach(b => b.onclick = () => { S.baseline = b.dataset.base; save(); tick(); });
     $('ladMinus').onclick = () => { S.ladderHalf = Math.max(500, S.ladderHalf - 500); save(); tick(); };
     $('ladPlus').onclick = () => { S.ladderHalf = Math.min(5000, S.ladderHalf + 500); save(); tick(); };

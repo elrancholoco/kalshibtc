@@ -17,7 +17,7 @@
   // opts: {series:[{pts:[[x,y]], color, width, dash, fill, dots, label}], hlines:[{y,color,label,dash}], vlines:[{x,color,label}],
   //        bands:[{pts:[[x,lo,hi]], color}], xfmt, yfmt, ymin, ymax, xmin, xmax, empty, hover:true, areaAbove:{y,colorUp,colorDown}}
   C.line = function (canvas, o) {
-    const { ctx, w, h } = setup(canvas); const pad = { l: 8, r: 64, t: 10, b: 22 };
+    const { ctx, w, h } = setup(canvas); const pad = Object.assign({ l: 8, r: 64, t: 10, b: 22 }, o.pad || {});
     const all = []; (o.series || []).forEach(s => s.pts.forEach(p => all.push(p)));
     (o.bands || []).forEach(b => b.pts.forEach(p => { all.push([p[0], p[1]]); all.push([p[0], p[2]]); }));
     if (!all.length) { ctx.fillStyle = COL.axis; ctx.font = '13px system-ui'; ctx.fillText(o.empty || 'No data', 12, h / 2); canvas._chart = null; return; }
@@ -28,10 +28,20 @@
     if (xmax === xmin) xmax = xmin + 1;
     const X = x => pad.l + (x - xmin) / (xmax - xmin) * (w - pad.l - pad.r), Y = y => pad.t + (1 - (y - ymin) / (ymax - ymin)) * (h - pad.t - pad.b);
     ctx.font = '11px system-ui'; ctx.textBaseline = 'middle';
-    for (const v of niceTicks(ymin, ymax, 5)) { ctx.strokeStyle = COL.grid; ctx.beginPath(); ctx.moveTo(pad.l, Y(v)); ctx.lineTo(w - pad.r, Y(v)); ctx.stroke(); ctx.fillStyle = COL.axis; ctx.fillText(o.yfmt ? o.yfmt(v) : v, w - pad.r + 6, Y(v)); }
+    const ygrid = o.ygrid || o.yticks || niceTicks(ymin, ymax, 5);
+    const ylabels = o.ylabels || o.yticks || ygrid;
+    const ylabelSet = new Set(ylabels);
+    for (const v of ygrid) {
+      ctx.strokeStyle = ylabelSet.has(v) ? COL.grid : 'rgba(255,255,255,0.035)';
+      ctx.beginPath(); ctx.moveTo(pad.l, Y(v)); ctx.lineTo(w - pad.r, Y(v)); ctx.stroke();
+    }
+    for (const v of ylabels) { if (v < ymin - 1e-9 || v > ymax + 1e-9) continue; ctx.fillStyle = COL.axis; ctx.fillText(o.yfmt ? o.yfmt(v) : v, w - pad.r + 6, Y(v)); }
     ctx.textAlign = 'center';
     const xt = o.xticks || niceTicks(xmin, xmax, Math.max(2, Math.floor((w - 80) / 90)));
-    for (const v of xt) { if (v < xmin || v > xmax) continue; ctx.fillStyle = COL.axis; ctx.fillText(o.xfmt ? o.xfmt(v) : v, X(v), h - 10); }
+    const xgrid = o.xgrid || (o.xgrid === false ? [] : (o.xticks ? o.xticks : []));
+    for (const v of xgrid) { if (v < xmin || v > xmax) continue; ctx.strokeStyle = 'rgba(255,255,255,0.04)'; ctx.beginPath(); ctx.moveTo(X(v), pad.t); ctx.lineTo(X(v), h - pad.b); ctx.stroke(); }
+    const xlabels = o.xlabels || xt;
+    for (const v of xlabels) { if (v < xmin || v > xmax) continue; ctx.fillStyle = COL.axis; ctx.fillText(o.xfmt ? o.xfmt(v) : v, X(v), h - 10); }
     ctx.textAlign = 'left';
     for (const b of (o.bands || [])) { if (!b.pts.length) continue; ctx.fillStyle = b.color; ctx.beginPath(); b.pts.forEach((p, i) => i ? ctx.lineTo(X(p[0]), Y(p[2])) : ctx.moveTo(X(p[0]), Y(p[2]))); for (let i = b.pts.length - 1; i >= 0; i--) ctx.lineTo(X(b.pts[i][0]), Y(b.pts[i][1])); ctx.closePath(); ctx.fill(); }
     for (const s of (o.series || [])) {

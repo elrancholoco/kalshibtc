@@ -124,6 +124,23 @@
 <section class="page" id="page-h6">
   <div class="card">
     <div class="chart-head">
+      <h3>Last 24 hours <span class="tag proxy">Coinbase · BRTI proxy</span></h3>
+      <div class="overlays" id="h6PolySel">
+        <span class="muted">Polynomial</span>
+        <label><input type="checkbox" data-poly="1"> 1st</label>
+        <label><input type="checkbox" data-poly="2"> 2nd</label>
+        <label><input type="checkbox" data-poly="3"> 3rd</label>
+        <label><input type="checkbox" data-poly="4"> 4th</label>
+        <label><input type="checkbox" data-poly="5"> 5th</label>
+        <label><input type="checkbox" data-poly="6"> 6th</label>
+      </div>
+    </div>
+    <div class="chart-wrap h6chart"><canvas id="h6Chart"></canvas></div>
+    <div class="legend small" id="h6Legend"></div>
+    <div class="small muted" id="h6ChartNote"></div>
+  </div>
+  <div class="card">
+    <div class="chart-head">
       <h3>Last 6 hours · 15-minute endings <span class="tag proxy">BRTI proxy: Coinbase 60-second average</span></h3>
     </div>
     <div class="small" id="h6Summary">Loading…</div>

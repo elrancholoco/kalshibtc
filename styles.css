@@ -74,6 +74,9 @@ input[type=range]{padding:0}
 .tbl tr.chg-up td:first-child{box-shadow:inset 3px 0 0 var(--green)}
 .tbl tr.chg-down td:first-child{box-shadow:inset 3px 0 0 var(--red)}
 .tbl tr.live td{background:#1f1a10}
+
+.chart-wrap.h6chart{height:420px}
+#h6PolySel label{white-space:nowrap}
 @media (max-width:900px){.trend-grid{grid-template-columns:repeat(2,1fr)}.metric-grid{grid-template-columns:repeat(2,1fr)}.term-top{grid-template-columns:1fr}}
 @media (max-width:700px){
   .grid2,.trend-grid.big-cards{grid-template-columns:1fr}.top{gap:12px;padding:10px 12px}.hide-sm{display:none}
