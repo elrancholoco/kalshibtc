@@ -52,7 +52,18 @@
       s.pts.forEach((p, i) => i ? ctx.lineTo(X(p[0]), Y(p[1])) : ctx.moveTo(X(p[0]), Y(p[1]))); ctx.stroke(); ctx.setLineDash([]);
     }
     for (const l of (o.hlines || [])) { if (l.y < ymin || l.y > ymax) continue; ctx.strokeStyle = l.color || COL.axis; ctx.setLineDash(l.dash || [4, 4]); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(pad.l, Y(l.y)); ctx.lineTo(w - pad.r, Y(l.y)); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || COL.axis; ctx.fillText(l.label, pad.l + 4, Y(l.y) - 8); } }
-    for (const l of (o.vlines || [])) { ctx.strokeStyle = l.color || COL.axis; ctx.setLineDash(l.dash || [3, 3]); ctx.beginPath(); ctx.moveTo(X(l.x), pad.t); ctx.lineTo(X(l.x), h - pad.b); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || COL.axis; ctx.fillText(l.label, X(l.x) + 4, pad.t + 8 + (l.labelDy || 0)); } }
+    for (const l of (o.vlines || [])) { ctx.strokeStyle = l.color || COL.axis; ctx.setLineDash(l.dash || [3, 3]); ctx.beginPath(); ctx.moveTo(X(l.x), pad.t); ctx.lineTo(X(l.x), h - pad.b); ctx.stroke(); ctx.setLineDash([]); if (l.label) { ctx.fillStyle = l.color || COL.axis; if (l.align === 'right') { ctx.textAlign = 'right'; ctx.fillText(l.label, X(l.x) - 4, pad.t + 8 + (l.labelDy || 0)); ctx.textAlign = 'left'; } else ctx.fillText(l.label, X(l.x) + 4, pad.t + 8 + (l.labelDy || 0)); } }
+    // o.plabels: [{x, y, text, color}] value labels drawn right of the plot's right edge region (stacked so they do not overlap)
+    if (o.plabels && o.plabels.length) {
+      const L = o.plabels.filter(l => l.y >= ymin && l.y <= ymax).map(l => ({ l, py: Y(l.y), ty: Y(l.y) })).sort((a, b) => a.py - b.py);
+      for (let i = 1; i < L.length; i++) if (L[i].ty - L[i - 1].ty < 13) L[i].ty = L[i - 1].ty + 13;
+      ctx.font = '600 11px system-ui'; ctx.textAlign = 'left';
+      for (const e of L) {
+        ctx.fillStyle = e.l.color; ctx.beginPath(); ctx.arc(X(e.l.x), e.py, 3.5, 0, 7); ctx.fill();
+        ctx.fillText(e.l.text, X(e.l.x) + 7, e.ty);
+      }
+      ctx.font = '11px system-ui';
+    }
     canvas._chart = { o, X, Y, xmin, xmax, ymin, ymax, pad, w, h };
     if (o.hover !== false && !canvas._hoverBound) bindHover(canvas);
   };

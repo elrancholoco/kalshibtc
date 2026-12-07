@@ -22,7 +22,7 @@
   <button data-page="updown">Up / Down</button>
   <button data-page="ladder">Ladder</button>
   <button data-page="m15">15-Min</button>
-  <button data-page="h6">6H Table</button>
+  <button data-page="endings">Endings</button>
   <button data-page="trends">Trends</button>
   <button data-page="track">Track record</button>
   <button data-page="tools">Alerts &amp; What-if</button>
@@ -120,32 +120,39 @@
 </section>
 
 
-<!-- 4b. 6H TABLE (15-min history) -->
-<section class="page" id="page-h6">
-  <div class="card">
-    <div class="chart-head">
-      <h3>Last 24 hours <span class="tag proxy">Coinbase · BRTI proxy</span></h3>
-      <div class="overlays" id="h6PolySel">
-        <span class="muted">Polynomial</span>
-        <label><input type="checkbox" data-poly="1"> 1st</label>
-        <label><input type="checkbox" data-poly="2"> 2nd</label>
-        <label><input type="checkbox" data-poly="3"> 3rd</label>
-        <label><input type="checkbox" data-poly="4"> 4th</label>
-        <label><input type="checkbox" data-poly="5"> 5th</label>
-        <label><input type="checkbox" data-poly="6"> 6th</label>
-      </div>
-    </div>
-    <div class="chart-wrap h6chart"><canvas id="h6Chart"></canvas></div>
-    <div class="legend small" id="h6Legend"></div>
-    <div class="small muted" id="h6ChartNote"></div>
+<!-- 4b. ENDINGS (15-min / hourly settlement endings + trendline chart) -->
+<section class="page" id="page-endings">
+  <div class="card endstrip" id="endStrip">
+    <div class="es-item"><div class="es-lbl">Spot</div><div class="es-val" id="esSpot">—</div><div class="small muted" id="esSpotSub">Coinbase live</div></div>
+    <div class="es-item"><div class="es-lbl">15min</div><div class="es-val" id="es15">—</div><div class="small muted" id="es15Sub"></div></div>
+    <div class="es-item"><div class="es-lbl">Hour</div><div class="es-val" id="esH1">—</div><div class="small muted" id="esH1Sub"></div></div>
   </div>
   <div class="card">
     <div class="chart-head">
-      <h3>Last 6 hours · 15-minute endings <span class="tag proxy">BRTI proxy: Coinbase 60-second average</span></h3>
+      <h3 id="endChartTitle">Actuals &amp; trendlines <span class="tag proxy">Coinbase · BRTI proxy</span></h3>
+      <div class="overlays">
+        <label class="muted">Interval <select id="endInterval"><option value="m15">15 min</option><option value="h1">Hourly</option></select></label>
+        <label class="muted">History <select id="endHist"></select></label>
+      </div>
     </div>
-    <div class="small" id="h6Summary">Loading…</div>
-    <div class="table-wrap" style="margin-top:10px"><table class="tbl" id="h6Table"></table></div>
-    <div class="small muted" id="h6Note"></div>
+    <div class="overlays" id="endPolySel" style="margin-bottom:6px">
+      <span class="muted">Polynomial</span>
+      <label><input type="checkbox" data-poly="3"> 3rd</label>
+      <label><input type="checkbox" data-poly="4"> 4th</label>
+      <label><input type="checkbox" data-poly="5"> 5th</label>
+      <label><input type="checkbox" data-poly="6"> 6th</label>
+    </div>
+    <div class="chart-wrap endchart"><canvas id="endChart"></canvas></div>
+    <div class="legend small" id="endLegend"></div>
+    <div class="small muted" id="endChartNote"></div>
+  </div>
+  <div class="card">
+    <div class="chart-head">
+      <h3 id="endTableTitle">Endings <span class="tag proxy">BRTI proxy: Coinbase 60-second average</span></h3>
+    </div>
+    <div class="small" id="endSummary">Loading…</div>
+    <div class="table-wrap endwrap" style="margin-top:10px"><table class="tbl endtbl" id="endTable"></table></div>
+    <div class="small muted" id="endNote"></div>
   </div>
 </section>
 
