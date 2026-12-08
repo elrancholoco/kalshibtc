@@ -1006,6 +1006,8 @@
 
   // ---- comprehensive 15-min model (js/m15model.js + js/m15coef.js): per-minute ridge-logistic on the vol-band odds + trend signals ----
   const MM = KB.MM;
+  const metaDate = ts => ts == null ? '—' : new Date(typeof ts === 'number' ? ts * 1000 : ts).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' });
+  function modelMetaLine(coef) { const md = coef && coef.meta; if (!md) return ''; return `Model last updated: <b>${metaDate(md.modelUpdated)}</b> · data through ${metaDate(md.trainedThrough)} · last checked ${metaDate(md.lastChecked)}` + (md.headline ? ` · <span class="muted">${U.esc(md.headline)}</span>` : ''); }
   const CM_GROUP = { lv: 'vol', vr: 'vol', lvvr: 'vol', m1: 'mom', m5: 'mom', m15: 'mom', m30: 'mom', m60: 'mom', ema15: 'ema', cross: 'ema', e60s: 'ema', pb1: 'prev', pb2: 'prev', streak: 'prev', lin30: 'poly', q60: 'poly' };
   const CM_GNAME = { vol: 'Volatility bands (distance to price to beat)', mom: 'Momentum 1–60 min', ema: 'EMA 15 / EMA 5×60 / EMA 60 slope', prev: 'Previous blocks & streak', poly: 'Polynomial fits (30-min linear, 60-min quadratic)' };
   function compModel(q) {
@@ -1036,11 +1038,17 @@
   // bet rating from the fee-adjusted edge of the comprehensive model against the live Kalshi ask (levels tested on Kalshi history)
   function compRate(pUp, mk, fee, coef) {
     const conf = MM.rate(coef, pUp);
-    if (!mk || !(mk.yesAsk > 0 && mk.yesAsk < 1) || !(mk.noAsk > 0 && mk.noAsk < 1)) return { rating: null, conf };
-    const eY = pUp - mk.yesAsk - fee(mk.yesAsk), eN = (1 - pUp) - mk.noAsk - fee(mk.noAsk), side = eY >= eN ? 'UP' : 'DOWN', edge = Math.max(eY, eN);
-    const lv = coef.rating.edge.find(b => edge > b.lo && edge <= b.hi) || coef.rating.edge[0];
-    return { rating: lv.r, side, edge, price: side === 'UP' ? mk.yesAsk : mk.noAsk, lv, conf };
+    if (!mk || !(mk.yesAsk > 0 && mk.yesAsk < 1) || !(mk.noAsk > 0 && mk.noAsk < 1)) return { level: null, conf };
+    const eY = pUp - mk.yesAsk - fee(mk.yesAsk), eN = (1 - pUp) - mk.noAsk - fee(mk.noAsk), up = eY >= eN, side = up ? 'UP' : 'DOWN', edge = Math.max(eY, eN);
+    const th = (coef.rating9 && coef.rating9.thresholds) || [0.02, 0.05, 0.10];
+    const mag = edge <= 0 ? 0 : edge <= th[0] ? 1 : edge <= th[1] ? 2 : edge <= th[2] ? 3 : 4;
+    const level = mag === 0 ? 0 : up ? mag : -mag;
+    const lv = coef.rating9 ? coef.rating9.levels.find(b => b.level === level) : null;
+    return { level, side, edge, price: up ? mk.yesAsk : mk.noAsk, lv, conf };
   }
+  const lvlTxt = l => l == null ? 'n/a' : l > 0 ? '+' + l : l < 0 ? '−' + (-l) : '0';
+  const lvlCls = l => l == null || l === 0 ? 'muted' : l > 0 ? 'green' : 'red';
+  const bandTxt = (lo, hi) => lo <= -1 ? '≤ 0' : (lo * 100).toFixed(0) + '–' + (hi >= 1 ? '∞' : (hi * 100).toFixed(0)) + ' pts';
   const STAR = n => '★'.repeat(n) + '<span class="off">' + '☆'.repeat(5 - n) + '</span>';
   const RATING_WORD = ['', 'Avoid', 'Weak', 'Marginal', 'Good', 'Strong'];
   function renderDecision(q) {
@@ -1098,15 +1106,16 @@
     const r = compRate(cm.pUp, mk, fee, coef), pick = cm.pUp >= 0.5 ? 'UP' : 'DOWN';
     $('dcUp').textContent = Math.round(cm.pUp * 100) + '%'; $('dcDown').textContent = Math.round((1 - cm.pUp) * 100) + '%';
     const cl = r.conf.level;
-    if (r.rating) {
-      const L = r.lv, bet = r.rating >= 3;
-      $('dcStars').innerHTML = STAR(r.rating) + ` <span style="font-size:20px;color:var(--text)">${r.rating}/5</span>`;
-      $('dcRec').innerHTML = bet ? `Bet <span class="${r.side === 'UP' ? 'green' : 'red'}">${r.side}</span> at ${U.cents(r.price)} · ${RATING_WORD[r.rating]}${L.ci95[0] < 0 ? ' <span class="muted small">(edge not proven)</span>' : ''}` : `<span class="muted">No bet</span> · ${RATING_WORD[r.rating]} (best side ${r.side})`;
-      $('dcRatingWhy').innerHTML = `Model edge after fee on ${r.side}: <b class="${r.edge > 0 ? 'green' : 'red'}">${U.pts(r.edge)}</b>. Tested over ${coef.rating.edgeDays} days of real Kalshi quotes, this level (${L.lo <= -1 ? '≤ 0' : (L.lo * 100).toFixed(0) + '–' + (L.hi >= 1 ? '∞' : (L.hi * 100).toFixed(0))} pts) returned <b class="${L.pnlPerBet > 0 ? 'green' : 'red'}">${L.pnlPerBet >= 0 ? '+' : ''}${(L.pnlPerBet * 100).toFixed(1)}¢</b>/contract (${L.n.toLocaleString()} bets, 95% CI ${(L.ci95[0] * 100).toFixed(1)} to ${(L.ci95[1] * 100).toFixed(1)}¢).`;
+    const c9 = coef.rating9, days9 = c9 ? c9.days : coef.rating.edgeDays;
+    if (r.level != null) {
+      const L = r.lv, bet = r.level !== 0, proven = L && L.ci95 && L.ci95[0] > 0;
+      $('dcStars').innerHTML = `<span class="lvl9 ${lvlCls(r.level)}">${lvlTxt(r.level)}</span>`;
+      $('dcRec').innerHTML = bet ? `Bet <span class="${r.side === 'UP' ? 'green' : 'red'}">${r.side}</span> at ${U.cents(r.price)} · strength ${Math.abs(r.level)}/4${proven ? '' : ' <span class="muted small">(edge not proven)</span>'}` : `<span class="muted">No bet</span> · no positive edge after fees (best side ${r.side})`;
+      $('dcRatingWhy').innerHTML = `Model edge after fee on ${r.side}: <b class="${r.edge > 0 ? 'green' : 'red'}">${U.pts(r.edge)}</b>.` + (L && L.n ? ` Tested over ${days9} days of real Kalshi quotes, level <b class="${lvlCls(r.level)}">${lvlTxt(r.level)}</b> (${r.side}, ${bandTxt(L.lo, L.hi)}) returned <b class="${L.pnlPerBet > 0 ? 'green' : 'red'}">${L.pnlPerBet >= 0 ? '+' : ''}${(L.pnlPerBet * 100).toFixed(1)}¢</b>/contract (${L.n.toLocaleString()} bets, 95% CI ${(L.ci95[0] * 100).toFixed(1)} to ${(L.ci95[1] * 100).toFixed(1)}¢${proven ? ', proven' : ''}).` : '');
     } else {
       $('dcStars').innerHTML = '<span class="muted" style="font-size:18px">n/a</span>';
       $('dcRec').innerHTML = `<span class="muted">No Kalshi quote</span> · model leans <span class="${pick === 'UP' ? 'green' : 'red'}">${pick}</span>`;
-      $('dcRatingWhy').textContent = 'The 1–5 rating needs a live Kalshi ask (it rates the edge after fees).';
+      $('dcRatingWhy').textContent = 'The −4…+4 bet rating needs a live Kalshi ask (it rates the edge after fees).';
     }
     const top = cm.gParts.slice(0, 3).map(g => `${CM_GNAME[g.g].split(' (')[0]} <b class="${g.effect >= 0 ? 'green' : 'red'}">${g.effect >= 0 ? '+' : ''}${(g.effect * 100).toFixed(1)}</b>`).join(' · ');
     $('cmLine').innerHTML = `<b>Comprehensive model</b> (minute ${cm.e} of 15): <b class="${pick === 'UP' ? 'green' : 'red'}">${U.pct(Math.max(cm.pUp, 1 - cm.pUp), 1)} ${pick}</b> · confidence level ${r.conf.rating}/5 (blocks at this level were right <b>${U.pct(cl.hitRate, 1)}</b> of the time out of sample, n=${cl.n.toLocaleString()}) · volatility bands alone: ${U.pct(cm.pVol, 1)} Up · trend signals: ${top} pts`;
@@ -1120,6 +1129,8 @@
     }
     rows += row('<b>Comprehensive model</b>', `ridge-logistic for minute ${cm.e}, fitted on ${coef.blocks.toLocaleString()} blocks (${new Date(coef.trainFrom * 1000).toLocaleDateString()}–${new Date(coef.trainTo * 1000).toLocaleDateString()})`, `<b>${U.pct(cm.pUp, 1)} Up</b>`);
     $('cmTbl').innerHTML = '<tr><th>Signal group</th><th>Reading now</th><th>Effect on P(Up)</th></tr>' + rows;
+    if ($('cmMeta')) $('cmMeta').innerHTML = modelMetaLine(coef);
+    if ($('dcDiscDays') && coef.rating9) $('dcDiscDays').textContent = coef.rating9.days;
   }
   // ---- model test results (static, from the walk-forward research run) ----
   function renderModelTests() {
@@ -1132,10 +1143,13 @@
     h += '<h4>Against Kalshi\'s own prices (last ' + c.rating.edgeDays + ' days, real 1-minute quotes)</h4><table class="tbl"><tr><th>Minute</th><th>Forecasts</th><th>Kalshi mid</th><th>Comprehensive</th><th>Vol bands</th></tr>';
     for (const e of ['1', '5', '10', '14', 'all']) { const b = t.kalshi.byE[e]; if (b) h += `<tr><td>${e === 'all' ? 'All' : e}</td><td>${b.n.toLocaleString()}</td><td><b>${f4(b.market.ll)}</b></td><td>${f4(b.model.ll)}</td><td>${f4(b.volraw.ll)}</td></tr>`; }
     h += '</table><p class="small muted">The Kalshi market price is a better forecaster than the model at every minute. Any edge comes from the minutes when the two disagree.</p>';
-    h += '<h4>Bet rating levels (edge after fee vs the Kalshi ask)</h4><table class="tbl"><tr><th>Rating</th><th>Edge</th><th>Bets</th><th>Won</th><th>Avg price</th><th>P&amp;L / contract</th><th>95% CI</th></tr>';
-    for (const L of c.rating.edge) h += `<tr><td>${STAR(L.r)}</td><td>${L.lo <= -1 ? '≤ 0' : (L.lo * 100).toFixed(0) + ' – ' + (L.hi >= 1 ? '∞' : (L.hi * 100).toFixed(0))} pts</td><td>${L.n.toLocaleString()}</td><td>${L.win}%</td><td>${(L.avgPrice * 100).toFixed(1)}¢</td><td class="${L.pnlPerBet > 0 ? 'green' : 'red'}">${L.pnlPerBet >= 0 ? '+' : ''}${(L.pnlPerBet * 100).toFixed(2)}¢</td><td>${(L.ci95[0] * 100).toFixed(1)} to ${(L.ci95[1] * 100).toFixed(1)}¢</td></tr>`;
-    const fb = t.firstBet['0.05'];
-    h += `</table><p class="small muted">Every minute 1–14 of every contract counted (so bets on one contract are correlated; CIs bootstrap by contract). One bet per contract at the first minute with ≥ 5 pts edge: ${fb.n.toLocaleString()} bets, ${fb.win}% won, ${(fb.pnlPerBet * 100).toFixed(2)}¢/contract (CI ${(fb.ci95[0] * 100).toFixed(1)} to ${(fb.ci95[1] * 100).toFixed(1)}¢). <b>No level is statistically profitable yet</b>; ≤ 0 pts reliably loses (fees and spread).</p>`;
+    const r9 = c.rating9;
+    if (r9) {
+      h += `<h4>Bet rating levels (−4…+4: + = bet UP, − = bet DOWN, 0 = no positive edge) — ${r9.days} days of real Kalshi 1-minute quotes</h4><table class="tbl"><tr><th>Rating</th><th>Side</th><th>Edge after fee</th><th>Bets</th><th>Won</th><th>Avg price</th><th>P&amp;L / contract</th><th>95% CI</th><th>Proven?</th></tr>`;
+      for (const L of r9.levels) { const proven = L.ci95 && L.ci95[0] > 0; h += `<tr><td class="${lvlCls(L.level)}"><b>${lvlTxt(L.level)}</b></td><td>${L.level > 0 ? 'UP' : L.level < 0 ? 'DOWN' : '—'}</td><td>${bandTxt(L.lo, L.hi)}</td><td>${L.n.toLocaleString()}</td><td>${L.win == null ? '—' : L.win + '%'}</td><td>${L.avgPrice == null ? '—' : (L.avgPrice * 100).toFixed(1) + '¢'}</td><td class="${L.pnlPerBet > 0 ? 'green' : 'red'}">${L.pnlPerBet == null ? '—' : (L.pnlPerBet >= 0 ? '+' : '') + (L.pnlPerBet * 100).toFixed(2) + '¢'}</td><td>${L.ci95 ? (L.ci95[0] * 100).toFixed(1) + ' to ' + (L.ci95[1] * 100).toFixed(1) + '¢' : '—'}</td><td>${proven ? '<b class="green">yes</b>' : 'no'}</td></tr>`; }
+      const fb = r9.firstBetMag3 && r9.firstBetMag3.all, pv = r9.levels.filter(L => L.ci95 && L.ci95[0] > 0).map(L => lvlTxt(L.level));
+      h += `</table><p class="small muted">Every minute 1–14 of every contract counted (bets on one contract are correlated; CIs bootstrap by contract). 9 levels are tested at once, so a single level clearing zero at 95% can happen by chance. ${pv.length ? `Levels with a 95% range above zero: <b>${pv.join(', ')}</b>.` : 'No level has a 95% range above zero.'}${fb ? ` One bet per contract at the first minute with strength ≥ 3 (|rating| ≥ 3): ${fb.n.toLocaleString()} bets, ${fb.win}% won, ${(fb.pnlPerBet * 100).toFixed(2)}¢/contract (CI ${(fb.ci95[0] * 100).toFixed(1)} to ${(fb.ci95[1] * 100).toFixed(1)}¢).` : ''}</p>`;
+    }
     h += '<h4>Confidence levels (all ' + t.window.days + ' days, how often the favored side won)</h4><table class="tbl"><tr><th>Level</th><th>Model confidence</th><th>Forecasts</th><th>Share</th><th>Hit rate</th></tr>';
     const lv = c.rating.levels; lv.forEach((L, i) => { h += `<tr><td>${L.r}</td><td>${(L.min * 100).toFixed(0)}${i < lv.length - 1 ? '–' + (lv[i + 1].min * 100).toFixed(0) : '+'}%</td><td>${L.n.toLocaleString()}</td><td>${(L.share * 100).toFixed(0)}%</td><td><b>${(L.hitRate * 100).toFixed(1)}%</b></td></tr>`; });
     h += '</table><p class="small muted">Confidence tracks the hit rate closely (well calibrated), but Kalshi\'s price already reflects it: favored-side asks averaged ' + t.kalshi.byRating.map(x => `${x.r}: ${(x.avgAsk * 100).toFixed(0)}¢ vs ${(x.hit * 100).toFixed(0)}% won`).join(', ') + '.</p>';
@@ -1150,6 +1164,7 @@
       for (const ty of Object.keys(bt.global)) h += `<tr><td>${KB.R.NAME[ty]}</td><td>${bt.global[ty].n.toLocaleString()}</td><td><b>${f4(bt.global[ty].ll)}</b></td><td>${f4(bt['type@1000'][ty].ll)}</td><td>${f4(bt['vol@1000'][ty].ll)}</td><td>${f4(bt['typevol@1000'][ty].ll)}</td></tr>`;
       const po = t.regimes.pooled; h += `</table><p class="small muted">Regime models were fitted in the same walk-forward and pulled toward the global model (smaller λ = more freedom). Every regime split did worse out of sample, and worse the more freedom it had, so regime differences seen in-sample did not carry forward. Elapsed minute is already handled by separate per-minute models; one pooled model with minute interactions scored ${po.pooled.toFixed(5)} vs ${po.perMinute.toFixed(5)} per-minute (tie), and averaging the two gave ${po.blend.toFixed(5)} (gain not significant). Shipped: the global per-minute model.</p>`; }
     h += `<h4>What mattered</h4><p class="small">Kept: volatility-band distance (most of the signal), momentum 1–60 min, EMA 15 / EMA 5×60 cross / EMA 60 slope, previous blocks and streak, polynomial fits. Mostly <b>mean reversion</b>: after a rise over the last 15–60 minutes (or an up previous block) the rest of the block leans slightly down, and vice versa. <b>Dropped</b> (no out-of-sample gain or worse): same-time-of-day up rates (7/30/90/180 d), weekday × time slot, market type, 1h/4h/24h z-scores. Previous 5-signal ensemble vs this model over the last 30 days (log loss at minutes 1/5/10): ${['1', '5', '10'].map(e => `${f4(t.existing[e].existing.ll)} vs <b>${f4(t.existing[e].model.ll)}</b>`).join(', ')}.</p>`;
+    const md = c.meta; if (md) h = `<p class="cm-meta" id="mtMeta">${modelMetaLine(c)}${md.notes ? ` · ${U.esc(md.notes)}` : ''}</p>` + h;
     $('mtBody').innerHTML = h;
   }
 

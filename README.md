@@ -73,8 +73,26 @@ were tested and dropped (no out-of-sample gain).
 
 Walk-forward test (refit every 30 days on earlier data, 309 out-of-sample days, `research/`): log loss 0.4674 vs 0.4685 for the plain volatility bands
 (small but significant gain, about 0.1–0.2%). Against 31 days of real Kalshi 1-minute quotes the market mid was the better forecaster (0.4694 vs 0.4735).
-The 1–5 bet rating is the fee-adjusted edge vs the live Kalshi ask (≤0, 0–2, 2–5, 5–10, >10 pts); the tested P&L per level is shown in the app. No level
-was statistically profitable over the 31-day test.
+The bet rating is a 9-point scale from −4 to +4: the sign is the side (+ = bet UP, − = bet DOWN) and the magnitude is the model's fee-adjusted edge
+over the live Kalshi ask on that side: 1 = (0, 2] pts, 2 = (2, 5], 3 = (5, 10], 4 = >10 pts; 0 = no positive edge on either side (no bet).
+Over 39 days of real Kalshi quotes (Nov 1 – Dec 8, 2026) the −4 and −3 levels had a 95% range above zero; with 9 levels tested that can be chance.
+
+### Weekly model check
+
+```bash
+cd kalshibtc-deploy && node research/weekly-refit.js        # add --skip-fetch to reuse downloaded data
+```
+
+Data lives in `$KB_DATA` (default `/workspace/kalshibtc-model/`): `m1.json` (Coinbase 1-min, 370 days) and `kalshi.json` (all settled KXBTC15M
+contracts with 1-min quotes since Nov 1, 2026). Both fetches are incremental. The script then rebuilds the feature rows, runs the walk-forward test,
+compares the shipped coefficients with a challenger fitted on blocks before the shipped model's `trainedThrough` on the later blocks, re-tests the
+−4…+4 rating on all Kalshi quotes, and re-runs the regime comparison. It replaces the coefficients in `js/m15coef.js` only if the challenger is at
+least as accurate on the held-out blocks (log loss and Brier both no worse) and at least 3 days of blocks exist after the shipped `trainedThrough`.
+Either way it updates `meta.lastChecked` and refreshes the test tables. It writes `research/weekly-report-latest.md` and does **not** commit or deploy:
+review the report, then commit, push and deploy by hand on Railway (`connect-service-source` on `elrancholoco/kalshibtc@main`) and Render
+(`trigger_deploy`). A run takes about 1.5 minutes with incremental fetches (about 5 minutes if many new Kalshi contracts must be downloaded).
+`js/m15coef.js` → `meta` holds `modelUpdated`, `trainedThrough`, `lastChecked` and a `headline` test summary, shown on the 15-min page under the
+signal table and at the top of "Model test results".
 
 Regime test: `node regimes.js` (per market type / volatility tercile / both, shrunk toward the global model) and `node pooled.js` (pooled vs per-minute): no regime split beat the global per-minute model out of sample, so it is what ships.
 
