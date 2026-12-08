@@ -76,4 +76,6 @@ Walk-forward test (refit every 30 days on earlier data, 309 out-of-sample days, 
 The 1–5 bet rating is the fee-adjusted edge vs the live Kalshi ask (≤0, 0–2, 2–5, 5–10, >10 pts); the tested P&L per level is shown in the app. No level
 was statistically profitable over the 31-day test.
 
+Regime test: `node regimes.js` (per market type / volatility tercile / both, shrunk toward the global model) and `node pooled.js` (pooled vs per-minute): no regime split beat the global per-minute model out of sample, so it is what ships.
+
 Refit: `cd research && node fetch1m.js 370 && node fetchKalshi.js 30 && node build.js && ONLY_SEL=1 SEL=volx,mom,ema,prev,poly LAMBDA=3000 node evaluate.js && cp oos.json oos_sel_3000.json && node existing.js 30 && node report.js && node edge.js && node final.js`
