@@ -35,3 +35,8 @@ Edge = P(win) − ask − Kalshi taker fee `roundup(0.07 × C × P × (1−P))` 
 fee multiplier 1 on both series). No side is recommended under 2 probability points of edge after fees.
 
 Not financial advice.
+
+## 15-min page additions
+- **Decision panel** (top): P(Up)/P(Down), market ask + fee-adjusted edge, Bet Rating 1–5 from a ridge-logistic ensemble (vol model, shrunk same-time rate, EMA/momentum, 60m polynomial) — walk-forward calibration shown on page. Not financial advice.
+- **Prediction graph**: SMA/EMA 5/15/60, multiple polynomial fits (window 15m–6h, order 1–6) with 24h MAE, forecast band to the contract close.
+- **Same-time trends**: up/down rate per ET ending slot over 7/30/60/90/180 days, fed by `GET /api/endings` (server-cached 15-min endings; exact 1-minute OHLC4 BRTI proxy, rebuilt at start).

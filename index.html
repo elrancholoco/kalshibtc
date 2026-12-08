@@ -96,6 +96,65 @@
 
 <!-- 4. 15-MIN (Mispria-style terminal) -->
 <section class="page" id="page-m15">
+  <!-- DECISION PANEL (new): current KXBTC15M contract at a glance -->
+  <div class="card decision" id="decision">
+    <div class="dec-head">
+      <div><div class="lbl">Current KXBTC15M contract</div><div class="dec-title" id="dcTitle">—</div><div class="small muted" id="dcRule">—</div></div>
+      <div class="dec-tl"><div class="lbl">Time left</div><div class="big mono" id="dcTime">—</div></div>
+      <div class="dec-strike"><div class="lbl">Price to beat</div><div class="big" id="dcStrike">—</div><div class="small muted" id="dcStrikeSub">—</div></div>
+      <div class="dec-strike"><div class="lbl">Spot vs strike</div><div class="big" id="dcDist">—</div><div class="small muted" id="dcDistSub">—</div></div>
+    </div>
+    <div class="dec-main">
+      <div class="dec-side up"><div class="lbl">UP · settles ≥ price to beat</div><div class="huge green" id="dcUp">—</div><div class="small" id="dcUpMk">—</div></div>
+      <div class="dec-side down"><div class="lbl">DOWN · settles below</div><div class="huge red" id="dcDown">—</div><div class="small" id="dcDownMk">—</div></div>
+      <div class="dec-rating"><div class="lbl">Bet rating (1–5)</div><div class="stars" id="dcStars">—</div><div class="dec-rec" id="dcRec">—</div><div class="small muted" id="dcRatingWhy"></div></div>
+    </div>
+    <div class="table-wrap"><table class="tbl dec-why" id="dcWhy"></table></div>
+    <div class="small muted" id="dcCheck">Ensemble calibration check loading…</div>
+    <div class="warnbox" id="dcDisc">Not financial advice. Edges are unvalidated: historical Kalshi quotes are not available, so the rating’s edge component (model probability minus the current ask and fee) has never been backtested; only the probabilities themselves have been checked (see the calibration line above). Prediction markets can lose money.</div>
+  </div>
+
+  <!-- PREDICTION GRAPH (new) -->
+  <div class="card" id="predCard">
+    <div class="chart-head">
+      <h3>Prediction graph <span class="tag proxy">Coinbase · BRTI proxy</span></h3>
+      <div class="overlays"><label class="muted">History <select id="pfHist"><option value="1">1 h</option><option value="2">2 h</option><option value="3">3 h</option><option value="6">6 h</option></select></label></div>
+    </div>
+    <div class="overlays" id="pfMA" style="margin-bottom:6px"><span class="muted">Rolling averages</span>
+      <label><input type="checkbox" data-ma="sma5"> SMA 5</label><label><input type="checkbox" data-ma="sma15"> SMA 15</label><label><input type="checkbox" data-ma="sma60"> SMA 60</label>
+      <label><input type="checkbox" data-ma="ema5"> EMA 5</label><label><input type="checkbox" data-ma="ema15"> EMA 15</label><label><input type="checkbox" data-ma="ema60"> EMA 60</label>
+      <span class="muted" style="margin-left:10px">Forecast</span>
+      <label><input type="checkbox" id="pfTrend"> Price + small trend &amp; 50/80% band</label>
+    </div>
+    <div class="overlays" id="pfFits" style="margin-bottom:6px"></div>
+    <div class="chart-wrap predchart"><canvas id="pfChart"></canvas></div>
+    <div class="legend small" id="pfLegend"></div>
+    <div class="small" id="pfAcc" style="margin-top:6px"></div>
+    <div class="small muted" id="pfNote"></div>
+  </div>
+
+  <!-- SAME-TIME TRENDS (new) -->
+  <div class="card" id="sameCard">
+    <div class="chart-head">
+      <h3>Same-time trends <span class="tag proxy">15-min endings, ET</span></h3>
+      <div class="overlays">
+        <label class="muted">Days <select id="stDays"><option value="7">7</option><option value="30">30 (default)</option><option value="60">60</option><option value="90">90</option><option value="180">180</option></select></label>
+        <label class="muted">Ending time <select id="stSlot"></select></label>
+      </div>
+    </div>
+    <div class="small muted" id="stStatus">Loading endings…</div>
+    <div class="st-focus" id="stFocus"></div>
+    <div class="chart-wrap shortchart"><canvas id="stChart"></canvas></div>
+    <div class="small muted" id="stChartNote"></div>
+    <div class="table-wrap" id="stWd" style="margin-top:8px"></div>
+    <h4 style="margin:14px 0 6px">All 96 ending times</h4>
+    <div class="table-wrap st-wrap"><table class="tbl sttbl" id="stTable"></table></div>
+    <div class="small muted" id="stNote"></div>
+  </div>
+
+  <!-- ORIGINAL PANELS (moved here, unchanged) -->
+  <details class="card collapsible" id="m15Detail"><summary><b>Model internals &amp; original 15-min panels</b> <span class="muted small">(summary cards, metrics, charts, settings)</span></summary>
+
   <div class="term-top">
     <div class="card tcell"><div class="lbl">Time left</div><div class="big mono" id="mTime">—</div><div class="small muted" id="mWindow">—</div></div>
     <div class="card tcell"><div class="lbl">Side with most edge</div><div class="big" id="mSide">—</div><div class="small" id="mSideWhy">—</div></div>
@@ -117,6 +176,7 @@
       <div class="small muted" id="mNotes"></div>
     </div>
   </div>
+  </details>
 </section>
 
 
@@ -273,6 +333,8 @@
 <script src="js/data.js"></script>
 <script src="js/model.js"></script>
 <script src="js/forecast.js"></script>
+<script src="js/sametime.js"></script>
+<script src="js/predict.js"></script>
 <script src="js/charts.js"></script>
 <script src="js/app.js"></script>
 </body>

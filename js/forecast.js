@@ -50,6 +50,16 @@
     const fit = U.polyfit(fx, fy, m.deg); if (!fit) return null;
     const v = U.polyval(fit, c.close); return isFinite(v) ? v : null;
   };
+  // polynomial fit (degree deg) over the last winMin minutes of history, evaluated at `close`; null if the fit fails or data is short
+  F.polyCenter = function (xs, ys, tf, close, winMin, deg) {
+    const x0 = tf - winMin * 60; let a = 0, b = xs.length; while (a < b) { const m = (a + b) >> 1; if (xs[m] < x0) a = m + 1; else b = m; }
+    if (xs.length - a < Math.max(deg + 2, winMin * 0.6)) return null;
+    const fit = U.polyfit(xs.slice(a), ys.slice(a), deg); if (!fit) return null;
+    const v = U.polyval(fit, close); return isFinite(v) ? v : null;
+  };
+  // exponential moving average of the closes (span in minutes) at the end of the series
+  F.ema = function (ys, span) { const al = 2 / (span + 1); let e = ys[0]; for (let i = 1; i < ys.length; i++) e += al * (ys[i] - e); return e; };
+  F.sma = function (ys, span) { const n = Math.min(span, ys.length); let s = 0; for (let i = ys.length - n; i < ys.length; i++) s += ys[i]; return s / n; };
   F.dist = (center, sigmaMin, Tsec, lockedAvg) => M.dist({ S: center, Tsec, sigmaMin, pDir: 0.5, family: 'normal', lockedAvg });
   // probability bands for the price path from tf to close, centred on a straight path from spot to the forecast.
   // Uses horizon variance with the 60-second averaging reduction at the close (T-40s effective horizon).

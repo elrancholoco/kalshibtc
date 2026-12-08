@@ -3,7 +3,7 @@
   const { U, D, M, C } = KB; const $ = id => document.getElementById(id);
   // ---------- settings ----------
   const DEFAULTS = { family: 'normal', nu: 4, volWin: 60, volW: 0.5, useBasis: true, useCal: true, wMktAgree: 0.7, wMktDisagree: 0.4, edgeMode: 'blend', noisePts: 2, contracts: 100,
-    baseline: 'prev', ladderHalf: 500, compare: true, range: '3H', overlays: { ema: true, reg: false, dayOpen: true, base: true, cone: true, brti: false }, m15Family: 'normal', m15VolWin: 30, endPoly: [3, 4], endInterval: 'm15', endHist: { m15: 6, h1: 24 }, endLines: { spot: false, trend: true }, endBands: true, endStripMethod: 'trend', trendLook: { m15: 45, h1: 180 }, trendDamp: 0.4, volScale: 1, btHours: { m15: 24, h1: 96 }, page: 'price' };
+    baseline: 'prev', ladderHalf: 500, compare: true, range: '3H', overlays: { ema: true, reg: false, dayOpen: true, base: true, cone: true, brti: false }, m15Family: 'normal', m15VolWin: 30, endPoly: [3, 4], endInterval: 'm15', endHist: { m15: 6, h1: 24 }, endLines: { spot: false, trend: true }, endBands: true, endStripMethod: 'trend', trendLook: { m15: 45, h1: 180 }, trendDamp: 0.4, volScale: 1, btHours: { m15: 24, h1: 96 }, stDays: 30, stSlot: 'auto', stSort: { key: 'slot', asc: true }, pfHist: 3, pfMA: { ema15: true, sma60: true }, pfTrend: true, pfFits: null, pfFitsAuto: true, page: 'price' };
   const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('kbtc.settings') || '{}'));
   S.overlays = Object.assign({}, DEFAULTS.overlays, S.overlays || {});
   if (!Array.isArray(S.endPoly) || !S.endPoly.length) S.endPoly = DEFAULTS.endPoly.slice();
@@ -877,6 +877,330 @@
     $('endNote').innerHTML = `Ending price is a proxy for Kalshi’s BRTI 60-second average at each ${iv === 'h1' ? 'top-of-hour (:00)' : ':00 / :15 / :30 / :45'} mark (America/New_York). Coinbase does not publish 1-second prices, so every completed block — in both modes, including the oldest hourly rows — uses the <b>OHLC4</b> average (open + high + low + close) / 4 of the real Coinbase 1-minute candle immediately before the mark (the bar starting 60 seconds earlier). The in-progress row shows the live Coinbase spot versus the last completed ending. % change = (ending − previous block’s ending) / previous ending. Newest first; ${END_TABLE_ROWS[iv] + 1} marks are fetched so the oldest row has a previous value${iv === 'h1' ? ' (hourly mode loads ~100 h of 1-minute candles on first use)' : ''}. Not official BRTI.`;
   }
 
+  // =====================================================================================================
+  // 15-MIN PAGE (new): decision panel, ensemble + bet rating, prediction graph, same-time trends
+  // =====================================================================================================
+  const ST = KB.ST, P = KB.P;
+  const CLOSE_MARK = ts => Math.floor(ts / 900) * 900 + 900;
+  const fmtPct2 = (x, sign) => x == null || !isFinite(x) ? '—' : (sign && x > 0 ? '+' : '') + x.toFixed(2) + '%';
+
+  // ---- same-time data: /api/endings (server cache) with a browser fallback ----
+  st.sameId = 0;
+  async function loadSame(force) {
+    const days = Math.min(180, (+S.stDays || 30) + 2);
+    if (st.sameBusy) return; if (!force && st.same && st.same.days >= days && !st.same.building) return;
+    st.sameBusy = true;
+    try {
+      let j = null;
+      try { const r = await fetch(`/api/endings?days=${days}`, { cache: 'no-store' }); if (r.ok) j = await r.json(); else st.sameErr = 'server cache warming up (' + r.status + ')'; } catch (e) { st.sameErr = String(e.message || e); }
+      if (j && j.ok) {
+        st.same = { id: ++st.sameId, src: 'server', days, start: j.start, step: j.step, px: j.px, ex: j.ex, counts: j.counts, status: j.status, building: !!(j.status && (j.status.building || j.status.exactDays + 1 < days)) };
+        st.sameErr = null;
+      } else if (!st.same || st.same.days < days) {
+        // fallback: Coinbase 15-minute candles straight from the browser (approximation: close of the bar ending at the mark)
+        const now = Math.floor(Date.now() / 900) * 900, start = now - days * 86400;
+        const rows = await D.candles(900, start - 900, now);
+        const px = [], ex = []; const map = new Map(rows.map(b => [b.t + 900, b.close]));
+        for (let m = start; m <= now; m += 900) { const v = map.get(m); px.push(v == null ? null : v); ex.push(v == null ? '-' : '0'); }
+        st.same = { id: ++st.sameId, src: 'browser', days, start, step: 900, px, ex: ex.join(''), counts: { exact: 0, approx: px.filter(x => x != null).length, total: px.length }, status: null, building: false };
+        st.sameErr = null;
+      }
+    } catch (e) { st.sameErr = String(e.message || e); }
+    st.sameBusy = false; st.sameAt = Date.now();
+  }
+  function ensureSame() {
+    const days = Math.min(180, (+S.stDays || 30) + 2);
+    if (st.sameBusy) return;
+    const stale = st.same && st.same.building && Date.now() - (st.sameAt || 0) > 10000;   // poll while the server is still building exact history
+    if (!st.same || st.same.days < days || stale || (st.sameErr && Date.now() - (st.sameAt || 0) > 8000)) loadSame();
+  }
+  function sameMap() {
+    const sm = st.same, lastC1 = st.c1.length ? st.c1[st.c1.length - 1].t : 0, key = (sm ? sm.id : 0) + ':' + lastC1;
+    if (st._sameKey === key) return st._sameMap;
+    const m = new Map();
+    if (sm) for (let i = 0; i < sm.px.length; i++) if (sm.px[i] != null) m.set(sm.start + i * sm.step, sm.px[i]);
+    for (const b of st.c1) { const mk = b.t + 60; if (mk % 900 === 0) m.set(mk, ohlc4(b)); } // exact 1-minute endings for the last ~26 h
+    st._sameKey = key; st._sameMap = m; st._sameStats = null; st._todKey = null; return m;
+  }
+  function sameStats() {
+    const m = sameMap(), nowS = Date.now() / 1000, days = +S.stDays || 30, key = days + ':' + ST.dateKey(nowS) + ':' + st._sameKey;
+    if (st._sameStats && st._sameStatsKey === key) return st._sameStats;
+    st._sameStats = ST.compute(m, days, nowS); st._sameStatsKey = key; return st._sameStats;
+  }
+  function todHist() { const m = sameMap(); if (!st._todKey || st._todKey !== st._sameKey) { st.todHist = P.buildTodHist(m); st._todKey = st._sameKey; } return st.todHist; }
+
+  // ---- ensemble weights (trained in the background from the last 96 h of 1-minute candles) ----
+  const ENS_NEED_H = () => P.CFG.trainHours + 6 + 24 + 2; // training window + poly history + the 24 h check
+  function ensData() {
+    const map = endBars(), arr = []; for (const b of map.values()) arr.push(b); arr.sort((a, b) => a.t - b.t);
+    return { xs: arr.map(b => b.t + 60), ys: arr.map(b => b.close), endAt: C => { const b = map.get(C - 60); return b ? D.ohlc4(b) : null; }, tod: todHist() };
+  }
+  function ensTick() {
+    const e = st.ens || (st.ens = { model: null, at: 0, busy: false, check: null, checkBusy: false });
+    const now = Date.now() / 1000;
+    ensureLong(ENS_NEED_H());
+    if (!st.cLong || st.longFrom == null || st.longFrom > now - (ENS_NEED_H()) * 3600 + 900) return;  // history still loading
+    if (!st.same) return;
+    if (!e.busy && (!e.model || now - e.at > 1800 || (e.todSrc !== st._sameKey && now - e.at > 120 && (st.same.id !== e.sameId)))) {
+      e.busy = true; const tr = P.Trainer(ensData(), now, {}); e.sameId = st.same.id; e.todSrc = st._sameKey;
+      const run = () => { if (tr.step(12)) { const m = tr.model(); if (m) { e.model = m; e.at = Date.now() / 1000; e.n = tr.rows.length; } e.busy = false; if (!e.check && !e.checkBusy) startCheck(); } else setTimeout(run, 0); };
+      run();
+    }
+  }
+  function startCheck() {
+    const e = st.ens; e.checkBusy = true; const now = Math.floor(Date.now() / 1000);
+    const wf = P.WalkForward({ data: ensData(), nowTs: now, testHours: 24 });
+    const run = () => { if (wf.step(12)) { e.check = wf.result(); e.checkBusy = false; } else setTimeout(run, 0); };
+    run();
+  }
+  // fit-accuracy grid: MAE of every (window, order) polynomial over the last 24 h at 5/10/14 min before each 15-min close
+  const FIT_WINS = [15, 30, 60, 180, 360], FIT_DEGS = [1, 2, 3, 4, 5, 6];
+  const winLabel = w => w >= 60 ? (w / 60) + ' h' : w + ' min';
+  const ordLabel = d => ['', '1st', '2nd', '3rd', '4th', '5th', '6th'][d];
+  function startFitGrid() {
+    if (st.fitBusy) return; st.fitBusy = true; const data = ensData(), now = Math.floor(Date.now() / 1000), last = Math.floor(now / 900) * 900;
+    const jobs = []; for (let b = 0; b < 96; b++) for (const L of P.CFG.leads) jobs.push([last - b * 900, L]);
+    const res = {}; let pos = 0;
+    const add = (k, f, end) => { if (f == null) return; const r = res[k] || (res[k] = { n: 0, ae: 0 }); r.n++; r.ae += Math.abs(f - end) / end * 100; };
+    const run = () => {
+      const t0 = Date.now();
+      while (pos < jobs.length && Date.now() - t0 < 12) {
+        const [C, L] = jobs[pos++], tf = C - L * 60, end = data.endAt(C); if (end == null) continue;
+        let a = 0, c = data.xs.length; while (a < c) { const m = (a + c) >> 1; if (data.xs[m] <= tf) a = m + 1; else c = m; } const hi = a - 1; if (hi < 400) continue;
+        const hx = data.xs.slice(hi - 400, hi + 1), hy = data.ys.slice(hi - 400, hi + 1);
+        add('spot', hy[hy.length - 1], end);
+        for (const w of FIT_WINS) for (const d of FIT_DEGS) add(w + '/' + d, F.polyCenter(hx, hy, tf, C, w, d), end);
+      }
+      if (pos < jobs.length) return setTimeout(run, 0);
+      const rows = []; for (const w of FIT_WINS) for (const d of FIT_DEGS) { const r = res[w + '/' + d]; if (r && r.n) rows.push({ w, d, mae: r.ae / r.n, n: r.n }); }
+      rows.sort((a, b) => a.mae - b.mae);
+      st.fitGrid = { rows, spot: res.spot ? res.spot.ae / res.spot.n : null, best: rows[0] || null, at: Date.now() };
+      st.fitBusy = false; st._pfFitsKey = null;
+      if (S.pfFitsAuto && st.fitGrid.best) { S.pfFits = [{ w: st.fitGrid.best.w, d: st.fitGrid.best.d }]; save(); }
+    };
+    run();
+  }
+  const fitMae = (w, d) => { const g = st.fitGrid; if (!g) return null; const r = g.rows.find(x => x.w === w && x.d === d); return r ? r.mae : null; };
+
+  // ---- live ensemble for the current KXBTC15M contract ----
+  function liveEnsemble(q) {
+    if (!q || st.spot == null || !q.beat) return null;
+    const nowS = Date.now() / 1000, bars = endBarSeries(7);
+    if (bars.length < 400) return null;
+    const hx = bars.map(p => p[0]), hy = bars.map(p => p[1]); hx.push(nowS); hy.push(st.spot);
+    const tod = P.todRate(todHist(), P.slotOf(q.w1), q.w1 - 900, P.CFG.tod_days);
+    const f = P.features(hx, hy, nowS, q.w1, { tod, volScale: endVolScale() }); if (!f) return null;
+    const basis = q.basis || 0, e = st.ens && st.ens.model ? st.ens : null, model = e ? e.model : null;
+    let locked = null; if (q.T < 60) { const w = st.samples.filter(x => x.t >= q.w1 - 60); if (w.length) locked = U.mean(w.map(x => x.p)) + basis; }
+    const strike = q.beat.v, pUpOf = eta => P.probUp(f, strike, 1 / (1 + Math.exp(-eta)), basis, locked);
+    const pSpot = P.probUp(f, strike, 0.5, basis, locked), pTrend = P.probUp(f, strike, U.normCdf(f.z.trend), basis, locked);
+    const eta = model ? P.eta(model, f.z) : null, contrib = model ? P.contributions(model, f.z) : null;
+    const pUp = model ? pUpOf(eta) : pTrend;
+    const parts = contrib ? contrib.map(c => ({ id: c.id, z: c.z, beta: c.beta, c: c.c, effect: pUp - pUpOf(eta - c.c) })) : null;
+    // agreement: votes of the baseline vol model and each learned signal contribution
+    const votes = [{ up: pSpot >= 0.5 ? 1 : -1 }].concat(contrib ? contrib.map(c => ({ up: Math.abs(c.c) < 0.02 ? 0 : (c.c > 0 ? 1 : -1) })) : [{ up: f.z.trend > 0.05 ? 1 : f.z.trend < -0.05 ? -1 : 0 }]);
+    const share = s => votes.reduce((a, v) => a + (v.up === s ? 1 : v.up === 0 ? 0.5 : 0), 0) / votes.length;
+    return { f, pUp, pSpot, pTrend, eta, parts, tod, basis, trained: !!model, nTrain: e ? e.n : 0, agree: { UP: share(1), DOWN: share(-1) }, strike, votes };
+  }
+  const STAR = n => '★'.repeat(n) + '<span class="off">' + '☆'.repeat(5 - n) + '</span>';
+  const RATING_WORD = ['', 'Avoid', 'Weak', 'Marginal', 'Good', 'Strong'];
+  function renderDecision(q) {
+    if (!q) return;
+    const nowS = Date.now() / 1000, mk = q.mkt, beat = q.beat;
+    $('dcTitle').innerHTML = `${U.fmtNyTime(q.w0)} → ${U.fmtNyTime(q.w1)} ET` + (mk ? ` <span class="tag">${mk.ticker}</span>` : ' <span class="tag bad">no Kalshi quote</span>');
+    $('dcRule').textContent = `UP (Kalshi “Yes”) wins if the BRTI 60-second average at ${U.fmtNyTime(q.w1)} ET is at or above the BRTI 60-second average at ${U.fmtNyTime(q.w0)} ET (the price to beat). DOWN (“No”) otherwise.`;
+    $('dcTime').textContent = U.fmtCountdown(q.T);
+    $('dcStrike').textContent = beat ? U.usd(beat.v) : 'n/a';
+    $('dcStrikeSub').innerHTML = beat ? (beat.proxy ? 'Coinbase proxy for the window-start BRTI average' : 'Kalshi target = window-start BRTI average') : 'unavailable';
+    if (beat) { const d = q.Sx - beat.v; $('dcDist').innerHTML = `<span class="${d >= 0 ? 'green' : 'red'}">${U.signed(d, 2)}</span>`; $('dcDistSub').textContent = `${U.signed((q.Sx / beat.v - 1) * 100, 3)}% · spot ${U.usd(q.Sx)}${q.basis ? ' (incl. BRTI basis)' : ''}`; } else { $('dcDist').textContent = '—'; $('dcDistSub').textContent = ''; }
+    const en = liveEnsemble(q);
+    if (!en) { $('dcUp').textContent = '—'; $('dcDown').textContent = '—'; $('dcUpMk').textContent = beat ? 'Loading price history…' : 'Price to beat unavailable'; $('dcDownMk').textContent = ''; $('dcStars').innerHTML = '—'; $('dcRec').textContent = ''; $('dcWhy').innerHTML = ''; return; }
+    const fee = p => U.takerFeePerContract(p, S.contracts, 1);
+    const rate = P.rate(en.pUp, mk, fee, en.agree);
+    $('dcUp').textContent = Math.round(en.pUp * 100) + '%'; $('dcDown').textContent = Math.round((1 - en.pUp) * 100) + '%';
+    const side = (name, p, ask) => { if (!mk || !(ask > 0 && ask < 1)) return '<span class="muted">no Kalshi quote</span>'; const f = fee(ask), e = p - ask - f; return `Market ${name} ask <b>${U.cents(ask)}</b> (implied ${U.pct(ask, 0)}) · fee ${U.cents(f)} · edge <b class="${e > 0 ? 'green' : 'red'}">${U.pts(e)}</b>`; };
+    $('dcUpMk').innerHTML = side('Yes', en.pUp, mk && mk.yesAsk); $('dcDownMk').innerHTML = side('No', 1 - en.pUp, mk && mk.noAsk);
+    if (rate && rate.rating) {
+      $('dcStars').innerHTML = STAR(rate.rating) + ` <span style="font-size:20px;color:var(--text)">${rate.rating}/5</span>`;
+      $('dcRec').innerHTML = rate.side ? `Bet <span class="${rate.side === 'UP' ? 'green' : 'red'}">${rate.side}</span> · ${RATING_WORD[rate.rating]}` : `<span class="muted">No bet</span> · ${RATING_WORD[rate.rating]}`;
+      $('dcRatingWhy').textContent = `Best side ${rate.best.side}: edge after fee ${U.pts(rate.best.edge)}; ${Math.round(rate.agree * 100)}% of signals agree; confidence factor ${rate.fConf.toFixed(2)}. 5 needs ≥10 pts of edge with full agreement.`;
+    } else { $('dcStars').innerHTML = '<span class="muted" style="font-size:18px">n/a</span>'; $('dcRec').innerHTML = '<span class="muted">No Kalshi quote: probabilities only</span>'; $('dcRatingWhy').textContent = ''; }
+    const row = (a, b, c, d, cls) => `<tr><td>${a}</td><td>${b}</td><td>${c}</td><td class="${cls || ''}">${d}</td></tr>`;
+    const f = en.f, zs = v => U.signed(v, 2) + 'σ';
+    const rd = {
+      trend: `${U.signed(f.adj, 0)}$ drift to close (${zs(f.z.trend)})`,
+      ema: `spot ${U.signed(f.spot - f.ema15, 0)}$ vs EMA15 (${zs(f.z.ema)})`,
+      cross: `EMA5 − EMA60 = ${U.signed(f.ema5 - f.ema60, 0)}$ (${zs(f.z.cross)})`,
+      poly: f.polyC != null ? `${winLabel(P.CFG.polyWin)} ${ordLabel(P.CFG.polyDeg)}-order → ${U.usd(f.polyC, 0)} at close` : 'n/a',
+      tod: `${ST.slotLabel(P.slotOf(q.w1))}: up rate shrunk to ${U.pct(en.tod.u, 1)} (n=${en.tod.n}, ${en.tod.up} up)`
+    };
+    let rows = row('Volatility model alone, centred on spot', `${beat ? U.signed(-(Math.log(Math.max(1e-9, beat.v) / (f.spot + en.basis))) / (f.sig * Math.sqrt(Math.max(q.T - 40, 20) / 60)), 2) + 'σ from strike' : '—'}, σ ≈ ${(f.sig * 100).toFixed(3)}%/√min (60-min realized)`, '—', U.pct(en.pSpot, 1) + ' Up');
+    if (en.parts) for (const p of en.parts) { const nm = P.FEATURES.find(x => x.id === p.id).name; rows += row(nm, rd[p.id], p.beta.toFixed(3), `${p.effect >= 0 ? '+' : ''}${(p.effect * 100).toFixed(1)} pts`, p.effect > 0.002 ? 'pos' : p.effect < -0.002 ? 'neg' : ''); }
+    else for (const id of ['trend']) rows += row('Price + small trend (weights still loading)', rd[id], '—', U.pct(en.pTrend, 1) + ' Up');
+    rows += row('<b>Ensemble</b>', en.trained ? `ridge-logistic weights from ${en.nTrain} blocks over the last ${P.CFG.trainHours} h` : 'fallback: trend-centred vol model (weights loading)', '—', `<b>${U.pct(en.pUp, 1)} Up</b>`);
+    const pm = mk ? D.marketProb(mk) : null;
+    rows += row('Kalshi market (mid-implied)', mk ? `bid/ask ${U.cents(mk.yesBid)} / ${U.cents(mk.yesAsk)}` : 'unavailable', '—', pm != null ? U.pct(pm, 1) + ' Up' : '—');
+    $('dcWhy').innerHTML = '<tr><th>Signal</th><th>Reading now</th><th>Learned weight</th><th>Effect on P(Up)</th></tr>' + rows;
+    const c = st.ens && st.ens.check;
+    if (c && c.ens && c.spot) {
+      const better = c.ens.ll < c.spot.ll, d = (1 - c.ens.ll / c.spot.ll) * 100;
+      const bins = c.bins.filter(b => b.n >= 8).map(b => `${Math.round(b.p * 100)}→${Math.round(b.y * 100)}%`).join(', ');
+      $('dcCheck').innerHTML = `<b>Calibration check</b> (walk-forward, past 24 h, ${c.n} forecasts at 5/10/14 min before each close, weights refit every ${P.CFG.refitHours} h on earlier data only): ensemble log loss <b>${c.ens.ll.toFixed(4)}</b> / Brier <b>${c.ens.brier.toFixed(4)}</b> vs spot-centred vol model ${c.spot.ll.toFixed(4)} / ${c.spot.brier.toFixed(4)} vs coin-flip ${c.coin.ll.toFixed(4)} / ${c.coin.brier.toFixed(4)} → ensemble is <b class="${better ? 'green' : 'red'}">${better ? 'better' : 'worse'}</b> by ${Math.abs(d).toFixed(1)}% in log loss. Predicted→observed Up rate by bin: ${bins || 'n/a'}. Longer windows (7 and 30 days, run offline) show the gap shrinking to roughly zero, so treat the ensemble as “about as good as the plain volatility model”.`;
+    } else $('dcCheck').textContent = st.ens && st.ens.checkBusy ? 'Running 24 h calibration check…' : 'Ensemble weights and calibration check load after ~100 h of 1-minute candles (a few seconds).';
+  }
+
+  // ---- prediction graph ----
+  const PF_COLORS = ['#58a6ff', '#d2a8ff', '#e3b341', '#39d3c0', '#ff7b72', '#a5d6ff'];
+  const MA_STYLE = { sma5: ['#8b949e', 'SMA 5', [2, 2]], sma15: ['#a5a5ff', 'SMA 15', [2, 2]], sma60: ['#7ee787', 'SMA 60', [2, 2]], ema5: ['#8b949e', 'EMA 5', []], ema15: ['#a5a5ff', 'EMA 15', []], ema60: ['#7ee787', 'EMA 60', []] };
+  function pfFits() { const a = Array.isArray(S.pfFits) && S.pfFits.length ? S.pfFits : [{ w: 30, d: 1 }]; return a.filter(x => FIT_WINS.includes(+x.w) && x.d >= 1 && x.d <= 6).map(x => ({ w: +x.w, d: +x.d })); }
+  function renderFitsUi() {
+    const fits = pfFits(), key = JSON.stringify(fits) + (st.fitGrid ? st.fitGrid.at : 0); if (st._pfFitsKey === key) return; st._pfFitsKey = key;
+    const box = $('pfFits');
+    box.innerHTML = '<span class="muted">Polynomial fits</span>' + fits.map((f, i) => `<span class="fitrow"><span class="sw" style="background:${PF_COLORS[i % PF_COLORS.length]}"></span><select data-i="${i}" data-k="w">${FIT_WINS.map(w => `<option value="${w}" ${w === f.w ? 'selected' : ''}>last ${winLabel(w)}</option>`).join('')}</select><select data-i="${i}" data-k="d">${FIT_DEGS.map(d => `<option value="${d}" ${d === f.d ? 'selected' : ''}>${ordLabel(d)} order</option>`).join('')}</select><span class="muted">${fitMae(f.w, f.d) != null ? 'MAE ' + fitMae(f.w, f.d).toFixed(3) + '%' : ''}</span>${fits.length > 1 ? `<button data-rm="${i}">×</button>` : ''}</span>`).join('') +
+      '<button id="pfAdd">+ Add fit</button><button id="pfBest">Use most accurate</button>';
+    box.querySelectorAll('select').forEach(sel => sel.onchange = () => { const a = pfFits(); a[+sel.dataset.i][sel.dataset.k] = +sel.value; S.pfFits = a; S.pfFitsAuto = false; save(); st._pfFitsKey = null; tick(); });
+    box.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { const a = pfFits(); a.splice(+b.dataset.rm, 1); S.pfFits = a; S.pfFitsAuto = false; save(); st._pfFitsKey = null; tick(); });
+    $('pfAdd').onclick = () => { const a = pfFits(); if (a.length < 5) a.push({ w: 180, d: 3 }); S.pfFits = a; S.pfFitsAuto = false; save(); st._pfFitsKey = null; tick(); };
+    $('pfBest').onclick = () => { if (st.fitGrid && st.fitGrid.best) { S.pfFits = [{ w: st.fitGrid.best.w, d: st.fitGrid.best.d }]; S.pfFitsAuto = true; save(); st._pfFitsKey = null; tick(); } };
+  }
+  function renderPred(q) {
+    const canvas = $('pfChart'); if (!canvas || !q) return;
+    renderFitsUi();
+    const nowS = Date.now() / 1000, close = q.w1, hours = +S.pfHist || 3, t0 = nowS - hours * 3600, ma = S.pfMA || {};
+    const all = endBarSeries(hours + 7); if (all.length < 50 || st.spot == null) { C.line(canvas, { series: [], empty: 'Waiting for Coinbase prices…' }); return; }
+    const pts = all.filter(p => p[0] >= t0); pts.push([nowS, st.spot]);
+    const ys = all.map(p => p[1]), xsA = all.map(p => p[0]);
+    let lo = Math.min(...pts.map(p => p[1])), hi = Math.max(...pts.map(p => p[1])); const R = Math.max(hi - lo, 50), spot = st.spot;
+    const series = [{ pts, color: C.COL.orange, width: 1.6, label: 'Coinbase 1-min', fill: 'rgba(247,147,26,0.06)' }];
+    const legend = ['<span class="sw" style="background:#f7931a"></span> Coinbase 1-min close'];
+    // rolling averages (computed over all loaded bars so they are warmed up at the left edge)
+    for (const id of Object.keys(MA_STYLE)) {
+      if (!ma[id]) continue; const n = +id.slice(3), isE = id.startsWith('ema'), arr = []; let e = ys[0]; const al = 2 / (n + 1);
+      for (let i = 0; i < ys.length; i++) {
+        let v; if (isE) { e += al * (ys[i] - e); v = e; } else { if (i < n - 1) continue; let s = 0; for (let k = i - n + 1; k <= i; k++) s += ys[k]; v = s / n; }
+        if (xsA[i] >= t0 && (!isE || i >= n)) arr.push([xsA[i], v]);
+      }
+      const stl = MA_STYLE[id]; series.push({ pts: arr, color: stl[0], width: 1.4, dash: stl[2], label: stl[1], noTip: false });
+      legend.push(`<span class="sw" style="background:${stl[0]}"></span> ${stl[1]} <span class="muted">${arr.length ? U.usd(arr[arr.length - 1][1], 0) : ''}</span>`);
+    }
+    // forecast: Price + small trend with 50/80% bands
+    let bands = [], ylo = lo, yhi = hi; const plabels = [];
+    if (S.pfTrend !== false) {
+      const tr = endForecast('m15', 'trend', close);
+      if (tr.v != null && isFinite(tr.sigma)) {
+        series.push({ pts: [[nowS, spot], [close, tr.v]], color: '#58a6ff', width: 2.2, dash: [5, 4], label: 'Price + trend', noTip: true });
+        const bb = F.bands(spot, tr.v, nowS, close, tr.sigma, 30);
+        bands = [{ pts: bb.b80, color: 'rgba(88,166,255,0.10)' }, { pts: bb.b50, color: 'rgba(88,166,255,0.20)' }];
+        for (const p of bb.b80) { ylo = Math.min(ylo, p[1]); yhi = Math.max(yhi, p[2]); }
+        const e50 = bb.b50[bb.b50.length - 1], e80 = bb.b80[bb.b80.length - 1];
+        plabels.push({ x: close, y: tr.v, text: U.usd(tr.v, 0), color: '#58a6ff' });
+        legend.push(`<span class="sw" style="background:#58a6ff"></span> Price + small trend · <b>${U.usd(tr.v, 0)}</b> at close <span class="muted">(${fmtPct2((tr.v - spot) / spot * 100, true)} vs spot) · 50% ${U.usd(e50[1], 0)}–${U.usd(e50[2], 0)} · 80% ${U.usd(e80[1], 0)}–${U.usd(e80[2], 0)}</span>`);
+      }
+    }
+    // polynomial fits (window + order chosen per fit)
+    const inBand = v => v >= lo - 0.8 * R && v <= hi + 0.8 * R, allX = xsA.concat([nowS]), allY = ys.concat([spot]);
+    pfFits().forEach((f, i) => {
+      const col = PF_COLORS[i % PF_COLORS.length], x0 = nowS - f.w * 60; let a = 0, b = allX.length; while (a < b) { const m = (a + b) >> 1; if (allX[m] < x0) a = m + 1; else b = m; }
+      const fx = allX.slice(a), fy = allY.slice(a), fit = fx.length >= f.d + 3 ? U.polyfit(fx, fy, f.d) : null; if (!fit) return;
+      const histC = [], projC = [], nH = 60, nP = 30;
+      for (let k = 0; k <= nH; k++) { const x = Math.max(x0, t0) + (nowS - Math.max(x0, t0)) * k / nH; histC.push([x, U.polyval(fit, x)]); }
+      for (let k = 0; k <= nP; k++) { const x = nowS + (close - nowS) * k / nP, v = U.polyval(fit, x); if (inBand(v)) projC.push([x, v]); }
+      const cv = U.polyval(fit, close), mae = fitMae(f.w, f.d), nm = `${winLabel(f.w)} ${ordLabel(f.d)}`;
+      series.push({ pts: histC, color: col, width: 1.8, label: nm + ' fit', noTip: false });
+      if (projC.length > 1) { series.push({ pts: projC, color: col, width: 2, dash: [5, 4], label: nm + ' proj', noTip: true }); for (const p of projC) { ylo = Math.min(ylo, p[1]); yhi = Math.max(yhi, p[1]); } }
+      plabels.push({ x: close, y: cv, text: U.usd(cv, 0), color: col });
+      legend.push(`<span class="sw" style="background:${col}"></span> ${nm} fit · <b>${U.usd(cv, 0)}</b> at close <span class="muted">(${fmtPct2((cv - spot) / spot * 100, true)} vs spot${mae != null ? `, 24 h MAE ${mae.toFixed(3)}%` : ''})${inBand(cv) ? '' : ' (off-scale)'}</span>`);
+    });
+    const strike = q.beat ? q.beat.v : null; if (strike != null) { ylo = Math.min(ylo, strike); yhi = Math.max(yhi, strike); legend.push(`<span class="sw" style="background:#c9d1d9"></span> Price to beat <b>${U.usd(strike, 2)}</b>`); }
+    const padY = Math.max(15, (yhi - ylo) * 0.06), ymin = ylo - padY, ymax = yhi + padY;
+    const xticks = []; for (let t = Math.ceil(t0 / 900) * 900; t <= close + 1; t += 900) xticks.push(t);
+    const lblEvery = hours <= 2 ? 1 : hours <= 3 ? 2 : hours <= 6 ? 4 : 8, xlabels = xticks.filter(t => Math.round((t % 3600) / 900) % lblEvery === 0 || (lblEvery === 1));
+    C.line(canvas, {
+      series, bands, xmin: t0, xmax: close, ymin, ymax, xticks, xgrid: xticks, xlabels: xticks.filter((t, i) => i % lblEvery === 0),
+      vlines: [{ x: close, color: '#8b949e', dash: [2, 3], label: `Close ${U.fmtNyTime(close)}`, align: 'right' }, { x: nowS, color: 'rgba(247,147,26,0.45)', dash: [2, 4] }].concat(q.w0 > t0 ? [{ x: q.w0, color: 'rgba(201,209,217,0.35)', dash: [2, 3], label: 'start', labelDy: 14 }] : []),
+      hlines: strike != null ? [{ y: strike, color: '#c9d1d9', dash: [6, 4], label: 'Price to beat ' + U.usd(strike, 0) }] : [],
+      plabels, yfmt: v => U.usd(v, 0), xfmt: (t, hover) => hover ? U.fmtNyDateTime(t) : U.fmtNyTime(t).replace(' AM', 'a').replace(' PM', 'p'), pad: { l: 28, r: 84, t: 10, b: 24 }
+    });
+    $('pfLegend').innerHTML = legend.map(x => `<span style="white-space:nowrap">${x}</span>`).join('');
+    const g = st.fitGrid;
+    if (g && g.best) {
+      const top = g.rows.slice(0, 5).map(r => `${winLabel(r.w)} ${ordLabel(r.d)} <b>${r.mae.toFixed(3)}%</b>`).join(' · ');
+      $('pfAcc').innerHTML = `<b>Fit accuracy</b> (last 24 h, MAE of the forecast vs the actual ending, forecasting 5/10/14 min before each of ${g.rows[0].n / 3} closes): Spot (no change) <b>${g.spot.toFixed(3)}%</b> · best fits: ${top}. ${g.spot <= g.best.mae ? '<span class="red">No polynomial beat simply using the current price;</span> the default fit is the most accurate of the 30 combinations, but treat projections as trend context, not a forecast.' : 'The default fit beats spot.'}`;
+    } else $('pfAcc').textContent = 'Computing fit accuracy over the last 24 h…';
+    $('pfNote').textContent = 'Each fit is a least-squares polynomial over the chosen window ending now (solid), projected dashed to the contract close. Rolling averages use 1-minute closes. “Price + small trend” = spot plus 0.4 × an EMA-weighted slope (capped at 1σ); the bands use realized 60-minute volatility scaled to the time left with the 60-second BRTI averaging effect. Fits and bands are Coinbase-based; the strike is the BRTI window-start average.';
+  }
+
+  // ---- same-time trends UI ----
+  const heat = up => { if (up == null) return ''; const t = Math.max(-1, Math.min(1, (up - 50) / 20)); return t >= 0 ? `background:rgba(63,185,80,${(0.08 + 0.42 * t).toFixed(2)})` : `background:rgba(248,81,73,${(0.08 - 0.42 * t).toFixed(2)})`; };
+  function drawDayBars(canvas, prev, today, live) {
+    const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth || 600, h = canvas.clientHeight || 200;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+    const ctx = canvas.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+    const bars = prev.map(e => ({ v: e.pct, key: e.key })); if (today != null) bars.push({ v: today, key: 'today', today: true });
+    if (!bars.length) { ctx.fillStyle = '#7d8590'; ctx.font = '13px system-ui'; ctx.fillText('No data for this slot yet', 12, h / 2); canvas._bars = null; return; }
+    const pad = { l: 8, r: 52, t: 14, b: 22 }, vmax = Math.max(0.05, ...bars.map(b => Math.abs(b.v))) * 1.1, bw = (w - pad.l - pad.r) / bars.length;
+    const Y = v => pad.t + (1 - (v + vmax) / (2 * vmax)) * (h - pad.t - pad.b), y0 = Y(0);
+    ctx.font = '11px system-ui'; ctx.textBaseline = 'middle'; ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    for (const v of [-vmax, -vmax / 2, 0, vmax / 2, vmax]) { ctx.beginPath(); ctx.moveTo(pad.l, Y(v)); ctx.lineTo(w - pad.r, Y(v)); ctx.stroke(); ctx.fillStyle = '#7d8590'; ctx.fillText(v.toFixed(2) + '%', w - pad.r + 5, Y(v)); }
+    bars.forEach((b, i) => {
+      const x = pad.l + i * bw, y = Y(b.v); ctx.fillStyle = b.v > 0 ? '#3fb950' : b.v < 0 ? '#f85149' : '#8b949e';
+      if (b.today) { ctx.globalAlpha = live ? 0.55 : 1; }
+      ctx.fillRect(x + bw * 0.12, Math.min(y, y0), bw * 0.76, Math.max(1, Math.abs(y - y0))); ctx.globalAlpha = 1;
+      if (b.today) { ctx.strokeStyle = '#f7931a'; ctx.lineWidth = 2; ctx.strokeRect(x + bw * 0.12, Math.min(y, y0), bw * 0.76, Math.max(1, Math.abs(y - y0))); ctx.lineWidth = 1; ctx.fillStyle = '#f7931a'; ctx.textAlign = 'center'; ctx.fillText(live ? 'today (live)' : 'today', x + bw / 2, pad.t - 5); ctx.textAlign = 'left'; }
+    });
+    ctx.fillStyle = '#7d8590'; ctx.textAlign = 'center'; const every = Math.max(1, Math.ceil(bars.length / Math.floor((w - 60) / 46)));
+    bars.forEach((b, i) => { if (i % every === 0 && !b.today) ctx.fillText(b.key.slice(5).replace('-', '/'), pad.l + i * bw + bw / 2, h - 8); }); ctx.textAlign = 'left';
+    canvas._bars = { bars, pad, bw, w };
+    if (!canvas._hov) { canvas._hov = true; canvas.addEventListener('mousemove', e => { const c = canvas._bars; if (!c) return; const r = canvas.getBoundingClientRect(), i = Math.floor((e.clientX - r.left - c.pad.l) / c.bw), b = c.bars[i]; canvas.title = b ? `${b.today ? 'today' : b.key}: ${fmtPct2(b.v, true)}` : ''; }); }
+  }
+  let stSlotFilled = false, stScrolled = false, stLastTbl = '';
+  function renderSame() {
+    ensureSame();
+    const sm = st.same, nowS = Date.now() / 1000, days = +S.stDays || 30, curClose = CLOSE_MARK(nowS), curSlot = ST.slotOf(curClose);
+    if (!stSlotFilled) { $('stSlot').innerHTML = '<option value="auto">Current contract ending</option>' + Array.from({ length: 96 }, (_, s) => `<option value="${s}">${ST.slotLabel(s)}</option>`).join(''); stSlotFilled = true; }
+    $('stDays').value = String(days); $('stSlot').value = String(S.stSlot == null ? 'auto' : S.stSlot);
+    if (!sm) { $('stStatus').textContent = st.sameErr ? 'Endings not ready: ' + st.sameErr + ' (retrying…)' : 'Loading endings…'; return; }
+    const stats = sameStats(), sel = (S.stSlot === 'auto' || S.stSlot == null) ? curSlot : +S.stSlot, ss = stats.slots[sel];
+    const nEx = sm.counts ? sm.counts.exact : 0, nAp = sm.counts ? sm.counts.approx : 0, srcTxt = sm.src === 'server' ? 'server cache (/api/endings)' : 'browser fallback: Coinbase 15-minute candles';
+    $('stStatus').innerHTML = `Data: ${srcTxt} · endings = BRTI proxy at each :00/:15/:30/:45 ET mark (OHLC4 of the 1-minute candle before the mark; ${sm.src === 'server' ? `${nEx.toLocaleString()} exact / ${nAp.toLocaleString()} from 15-minute candles (bar close), approximation direction agreement 94.5% overall, 99.7% on moves ≥ 0.10%` : 'all values use 15-minute bar closes (approximate)'}). Last ${days} ET days: <b>${stats.dates.length}</b> found${stats.dates.length < days ? ' <span class="red">(fewer than requested)</span>' : ''}${sm.building ? ' · <span class="orange">still building exact history on the server…</span>' : ''}${st.sameErr ? ` · <span class="red">${U.esc(st.sameErr)}</span>` : ''}`;
+    // focus card
+    const isCur = sel === curSlot, todayE = ss.today, prevMark = curClose - 900;
+    let todayV = null, live = false, todayTxt;
+    if (isCur) { const pp = sameMap().get(prevMark); if (st.spot != null && pp) { todayV = (st.spot - pp) / pp * 100; live = true; todayTxt = `<span class="orange">In progress</span> · ${fmtPct2(todayV, true)} so far`; } else todayTxt = 'In progress'; }
+    else if (todayE) { todayV = todayE.pct; todayTxt = `${fmtPct2(todayV, true)} <span class="small muted">(${U.usd(todayE.px)})</span>`; }
+    else todayTxt = '<span class="muted">not yet today</span>';
+    const rk = todayV != null ? ST.rank(ss, todayV) : null, wd = ST.weekday(stats.nowKey), wdS = ss.weekday[wd];
+    const upTxt = ss.n ? `${ss.up}/${ss.n} up = ${ss.upPct.toFixed(0)}%` : '—';
+    $('stFocus').innerHTML = [
+      stat(`${ss.label} ending · today`, `<span class="${todayV == null ? '' : todayV > 0 ? 'green' : todayV < 0 ? 'red' : ''}">${todayTxt}</span>`),
+      stat(`Rank vs previous ${ss.n} days`, rk ? `${rk.rank} of ${rk.of} <span class="small muted">(${rk.pctile.toFixed(0)}th pctile)</span>` : '—'),
+      stat('Up rate', ss.n ? `${upTxt} <span class="small muted">p=${ss.p.toFixed(2)}${ss.p < 0.05 ? ' *' : ''}</span>` : '—', ss.upPct > 55 ? 'green' : ss.upPct < 45 ? 'red' : ''),
+      stat('Average / median', ss.n ? `${fmtPct2(ss.avg, true)} / ${fmtPct2(ss.median, true)}` : '—'),
+      stat('Avg up move / avg down move', ss.n ? `<span class="green">${fmtPct2(ss.avgUp, true)}</span> / <span class="red">${fmtPct2(ss.avgDown, true)}</span>` : '—'),
+      stat('Current streak', ss.streak ? `<span class="${ss.streak > 0 ? 'green' : 'red'}">${Math.abs(ss.streak)} ${ss.streak > 0 ? 'up' : 'down'}</span>` : '—'),
+      stat(`Same weekday (${ST.WEEKDAYS[wd]})`, wdS.n ? `${wdS.up}/${wdS.n} up, avg ${fmtPct2(wdS.sum / wdS.n, true)}` : 'n/a')
+    ].join('');
+    drawDayBars($('stChart'), ss.prev, todayV, live);
+    $('stChartNote').textContent = `Each bar = the % change of the ${ss.label} ending vs the previous 15-minute ending, one bar per previous day (oldest left) ${todayV != null ? '+ today (orange outline)' : ''}. * = up rate differs from 50% at p<0.05 (normal approximation).`;
+    const maxn = Math.max(...ss.weekday.map(x => x.n), 0);
+    $('stWd').innerHTML = `<table class="tbl" style="width:auto"><tr><th>${ss.label} by weekday</th>${ST.WEEKDAYS.map((n, i) => `<th style="${i === wd ? 'color:var(--orange)' : ''}">${n}</th>`).join('')}</tr><tr><td>Up / n</td>${ss.weekday.map((w, i) => `<td style="${i === wd ? 'background:#1f1a10;' : ''}${w.n ? heat(w.up / w.n * 100) : ''}">${w.n ? `${w.up}/${w.n}` : '—'}</td>`).join('')}</tr><tr><td>Avg %</td>${ss.weekday.map((w, i) => `<td style="${i === wd ? 'background:#1f1a10' : ''}">${w.n ? fmtPct2(w.sum / w.n, true) : '—'}</td>`).join('')}</tr></table>${maxn <= 2 ? '<div class="small muted">Per-weekday samples are tiny at this window; use 90–180 days for weekday patterns.</div>' : ''}`;
+    // table
+    const cols = [['slot', 'Ending (ET)'], ['n', 'n'], ['upPct', 'Up %'], ['downPct', 'Down %'], ['avg', 'Avg %'], ['median', 'Median %'], ['avgUp', 'Avg up'], ['avgDown', 'Avg down'], ['streak', 'Streak'], ['today', 'Today']];
+    const sk = S.stSort || { key: 'slot', asc: true }, val = (s, k) => k === 'slot' ? s.slot : k === 'today' ? (s.today ? s.today.pct : (s.slot === curSlot && st.spot != null && sameMap().get(prevMark) ? (st.spot - sameMap().get(prevMark)) / sameMap().get(prevMark) * 100 : null)) : s[k];
+    const rows = stats.slots.slice().sort((a, b) => { const x = val(a, sk.key), y = val(b, sk.key); if (x == null && y == null) return a.slot - b.slot; if (x == null) return 1; if (y == null) return -1; return (x - y) * (sk.asc ? 1 : -1) || a.slot - b.slot; });
+    const f2 = x => x == null ? '—' : (x > 0 ? '+' : '') + x.toFixed(2);
+    const html = '<tr>' + cols.map(([k, n]) => `<th data-k="${k}" class="${sk.key === k ? 'sorted' + (sk.asc ? ' asc' : '') : ''}">${n}</th>`).join('') + '</tr>' + rows.map(s => {
+      const tv = val(s, 'today'), isC = s.slot === curSlot, isSel = s.slot === sel;
+      return `<tr data-slot="${s.slot}" class="${isC ? 'cur' : ''}" style="${isSel && !isC ? 'outline:1px solid #3a4250' : ''}"><td>${s.label}${isC ? ' <span class="tag">now</span>' : ''}</td><td>${s.n}</td><td style="${heat(s.upPct)}">${s.n ? s.upPct.toFixed(0) + '%' + (s.p < 0.05 ? '*' : '') : '—'}</td><td>${s.n ? s.downPct.toFixed(0) + '%' : '—'}</td><td class="${s.avg > 0 ? 'up' : 'dn'}">${f2(s.avg)}</td><td class="${s.median > 0 ? 'up' : 'dn'}">${f2(s.median)}</td><td class="up">${f2(s.avgUp)}</td><td class="dn">${f2(s.avgDown)}</td><td class="${s.streak > 0 ? 'up' : s.streak < 0 ? 'dn' : ''}">${s.streak ? (s.streak > 0 ? '▲' : '▼') + Math.abs(s.streak) : '—'}</td><td class="${tv > 0 ? 'up' : tv < 0 ? 'dn' : ''}">${tv == null ? '' : f2(tv) + (isC ? ' live' : '')}</td></tr>`;
+    }).join('');
+    if (html !== stLastTbl) { $('stTable').innerHTML = html; stLastTbl = html; }
+    if (!stScrolled) { const row = $('stTable').querySelector('tr.cur'), wrap = $('stTable').parentElement; if (row) { wrap.scrollTop = Math.max(0, row.offsetTop - wrap.clientHeight / 2); stScrolled = true; } }
+    const nmin = Math.min(...stats.slots.map(s => s.n)), pSig = stats.slots.filter(s => s.p != null && s.p < 0.05).length;
+    $('stNote').innerHTML = `<b>Reading the table:</b> “Up %” is the share of the previous ${days} days on which the ending at that time was above the ending 15 minutes earlier (the same question a KXBTC15M “up” contract asks). With n = ${stats.slots[0].n} days per slot, a slot needs about ${Math.ceil(100 * (0.5 + 1.96 * 0.5 / Math.sqrt(Math.max(1, ss.n))) - 50) } points of skew from 50% to be significant at p<0.05 on its own; ${pSig} of 96 slots are flagged * here, and about ${(96 * 0.05).toFixed(0)} would be by chance alone, so single-slot skews are weak evidence (and BTC trends in multi-day regimes, which makes days correlated). Heat: green = mostly up, red = mostly down. Streak includes today when the ending has passed. Smallest sample: n = ${nmin}. Not financial advice.`;
+  }
+
+  function renderM15New(q) { try { ensTick(); if (st.ens && st.ens.model && !st.fitGrid && !st.fitBusy && st.cLong) startFitGrid(); if (!st.fitGrid && !st.fitBusy && st.cLong && st.longFrom != null && st.longFrom < Date.now() / 1000 - 40 * 3600) startFitGrid(); renderDecision(q); renderPred(q); renderSame(); } catch (e) { console.error(e); } }
+
   // ---------- model text ----------
   function renderModelText() {
     $('modelText').innerHTML = `<h3>How KalshiBTC works</h3>
@@ -896,7 +1220,7 @@
     const p = S.page;
     try {
       if (p === 'price') renderPrice(c); else if (p === 'updown') renderUpDown(c); else if (p === 'ladder') renderLadder(c);
-      else if (p === 'm15') renderM15(); else if (p === 'endings') renderEnd(); else if (p === 'trends') renderTrends(c); else if (p === 'tools') { renderWhatIf(c); }
+      else if (p === 'm15') { renderM15(); renderM15New(compute15()); } else if (p === 'endings') renderEnd(); else if (p === 'trends') renderTrends(c); else if (p === 'tools') { renderWhatIf(c); }
       else if (p === 'model') renderModelText();
     } catch (e) { console.error(e); }
     checkAlerts(c); logLive(c);
@@ -935,6 +1259,16 @@
     $('btHours').onchange = e => { S.btHours = Object.assign({}, S.btHours, { [endIv()]: +e.target.value }); save(); };
     $('btLead').onchange = () => renderBt();
     $('btRun').onclick = runEndBacktest;
+    // 15-min page controls
+    $('stDays').onchange = e => { S.stDays = +e.target.value; save(); stLastTbl = ''; st._sameStats = null; loadSame(true); tick(); };
+    $('stSlot').onchange = e => { S.stSlot = e.target.value; save(); tick(); };
+    $('stTable').onclick = e => {
+      const th = e.target.closest('th'); if (th) { const k = th.dataset.k, cur = S.stSort || { key: 'slot', asc: true }; S.stSort = { key: k, asc: cur.key === k ? !cur.asc : (k === 'slot' || k === 'downPct' ? true : false) }; save(); stLastTbl = ''; tick(); return; }
+      const tr = e.target.closest('tr[data-slot]'); if (tr) { S.stSlot = tr.dataset.slot; save(); tick(); }
+    };
+    $('pfHist').value = String(S.pfHist || 3); $('pfHist').onchange = e => { S.pfHist = +e.target.value; save(); tick(); };
+    document.querySelectorAll('#pfMA [data-ma]').forEach(i => { i.checked = !!(S.pfMA || {})[i.dataset.ma]; i.onchange = () => { S.pfMA = Object.assign({}, S.pfMA, { [i.dataset.ma]: i.checked }); save(); tick(); }; });
+    $('pfTrend').checked = S.pfTrend !== false; $('pfTrend').onchange = e => { S.pfTrend = e.target.checked; save(); tick(); };
     $('endHist').onchange = e => { S.endHist = Object.assign({}, S.endHist, { [endIv()]: +e.target.value }); save(); tick(); };
     document.querySelectorAll('#baseSel button').forEach(b => b.onclick = () => { S.baseline = b.dataset.base; save(); tick(); });
     $('ladMinus').onclick = () => { S.ladderHalf = Math.max(500, S.ladderHalf - 500); save(); tick(); };

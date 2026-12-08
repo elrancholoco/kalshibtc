@@ -111,3 +111,30 @@ input[type=range]{padding:0}
 .bttbl td.bc{color:var(--green);font-weight:700}
 .bttbl tr.volrow td{border-top:1px dashed var(--line)}
 button#btRun{background:var(--orange);color:#000;border:0;border-radius:8px;padding:7px 12px;font-weight:700;cursor:pointer}button#btRun:disabled{opacity:.5}
+
+/* ---- 15-min page: decision panel, prediction graph, same-time trends ---- */
+.decision{border-color:#3a3320}
+.dec-head{display:grid;grid-template-columns:2fr 1fr 1.3fr 1.3fr;gap:16px;align-items:start}
+.dec-title{font-size:20px;font-weight:700}
+.dec-main{display:grid;grid-template-columns:1fr 1fr 1.2fr;gap:14px;margin:14px 0}
+.dec-side,.dec-rating{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.dec-side.up{border-color:#1f4d2b}.dec-side.down{border-color:#5c2222}
+.huge{font-size:56px;font-weight:800;line-height:1.05;letter-spacing:-1px;font-variant-numeric:tabular-nums}
+.stars{font-size:30px;letter-spacing:3px;color:var(--orange);line-height:1.2}.stars .off{color:#3a4250}
+.dec-rec{font-size:20px;font-weight:750;margin-top:2px}
+.dec-why td,.dec-why th{padding:4px 8px}.dec-why td:first-child,.dec-why th:first-child{text-align:left}
+.dec-why .pos{color:var(--green)}.dec-why .neg{color:var(--red)}
+.chart-wrap.predchart{height:380px}.chart-wrap.shortchart{height:200px}
+#pfFits .fitrow{display:inline-flex;gap:4px;align-items:center;background:var(--card2);border:1px solid var(--line);border-radius:8px;padding:2px 6px}
+#pfFits select{padding:3px 5px;font-size:12px}#pfFits button{padding:2px 8px;font-size:12px}
+.st-focus{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:8px 0}
+.st-focus .stat .v{font-size:20px}
+.st-wrap{max-height:520px;overflow:auto}
+.sttbl{width:100%}.sttbl th{cursor:pointer;position:sticky;top:0;background:var(--card);z-index:1;user-select:none}.sttbl th.sorted::after{content:" ▾"}.sttbl th.sorted.asc::after{content:" ▴"}
+.sttbl tr.cur td{outline:0;box-shadow:inset 0 1px 0 var(--orange),inset 0 -1px 0 var(--orange)}
+.sttbl td:first-child,.sttbl th:first-child{text-align:left;font-weight:650}
+.sttbl .up{color:var(--green)}.sttbl .dn{color:var(--red)}
+details.collapsible>summary{cursor:pointer;padding:2px 0;list-style:none}details.collapsible>summary::before{content:"▸ ";color:var(--orange)}details.collapsible[open]>summary::before{content:"▾ "}
+details.collapsible[open]>summary{margin-bottom:10px}
+@media (max-width:900px){.dec-head,.dec-main{grid-template-columns:1fr 1fr}.huge{font-size:44px}}
+@media (max-width:700px){.dec-head,.dec-main{grid-template-columns:1fr}}
