@@ -33,7 +33,10 @@ main{max-width:1240px;margin:0 auto;padding:14px}
 .overlays{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin:6px 0}
 .chart-wrap{position:relative;height:230px}.chart-wrap.tall{height:320px}.chart-wrap.short{height:170px}
 .chart-wrap canvas{width:100%;height:100%;display:block}
-.chart-tip{position:absolute;display:none;background:#0b0f14ee;border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:12px;pointer-events:none;min-width:150px;z-index:2}
+.chart-tip{position:absolute;display:none;background:#0b0f14a8;border:1px solid #30363d80;border-radius:6px;padding:3px 6px;font-size:11px;line-height:1.35;pointer-events:none;min-width:0;z-index:2;backdrop-filter:blur(1px)}
+.chart-cross{position:absolute;display:none;width:0;border-left:1px dashed #c9d1d966;pointer-events:none;z-index:1}
+.tip-toggle{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);cursor:pointer;white-space:nowrap;user-select:none}
+.tip-toggle input{margin:0}
 .rec{border-color:#3a2a10;background:linear-gradient(180deg,#1b1710,#161b22)}
 .rec .side{font-size:26px;font-weight:750;margin:4px 0}
 .trend-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:14px}.trend-grid .card{margin:0}

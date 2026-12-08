@@ -3,7 +3,7 @@
   const { U, D, M, C } = KB; const $ = id => document.getElementById(id);
   // ---------- settings ----------
   const DEFAULTS = { family: 'normal', nu: 4, volWin: 60, volW: 0.5, useBasis: true, useCal: true, wMktAgree: 0.7, wMktDisagree: 0.4, edgeMode: 'blend', noisePts: 2, contracts: 100,
-    baseline: 'prev', ladderHalf: 500, compare: true, range: '3H', overlays: { ema: true, reg: false, dayOpen: true, base: true, cone: true, brti: false }, m15Family: 'normal', m15VolWin: 30, endPoly: [3, 4], endInterval: 'm15', endHist: { m15: 6, h1: 24 }, endLines: { spot: false, trend: true }, endBands: true, endStripMethod: 'trend', trendLook: { m15: 45, h1: 180 }, trendDamp: 0.4, volScale: 1, btHours: { m15: 24, h1: 96 }, stDays: 30, stSlot: 'auto', stSort: { key: 'slot', asc: true }, pfHist: 3, pfMA: { ema15: true, sma60: true }, pfTrend: true, pfFits: null, pfFitsAuto: true, page: 'price' };
+    baseline: 'prev', ladderHalf: 500, compare: true, range: '3H', overlays: { ema: true, reg: false, dayOpen: true, base: true, cone: true, brti: false }, m15Family: 'normal', m15VolWin: 30, endPoly: [3, 4], endInterval: 'm15', endHist: { m15: 6, h1: 24 }, endLines: { spot: false, trend: true }, endBands: true, endStripMethod: 'trend', trendLook: { m15: 45, h1: 180 }, trendDamp: 0.4, volScale: 1, btHours: { m15: 24, h1: 96 }, stDays: 30, stSlot: 'auto', stSort: { key: 'slot', asc: true }, pfHist: 3, pfMA: { ema15: true, sma60: true }, pfTrend: true, pfFits: null, pfFitsAuto: true, page: 'price', showTooltip: false };
   const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('kbtc.settings') || '{}'));
   S.overlays = Object.assign({}, DEFAULTS.overlays, S.overlays || {});
   if (!Array.isArray(S.endPoly) || !S.endPoly.length) S.endPoly = DEFAULTS.endPoly.slice();
@@ -12,6 +12,7 @@
   if (S.page === 'h6') S.page = 'endings'; // old route alias
   const pageFromHash = () => { let p = location.hash.slice(1); if (p === 'h6') p = 'endings'; return p; }; // #h6 is an alias for #endings
   const save = () => localStorage.setItem('kbtc.settings', JSON.stringify(S));
+  KB.C.showTooltip = !!S.showTooltip;
   // ---------- state ----------
   const st = { spot: null, spotTs: 0, samples: [], c1: [], c5: [], h1: [], clock: null, bt: null, cal: null, brti: null, hourly: null, m15: null, m15Candles: [], m15Session: [], basis: null, whatIf: null, err: {}, cur: null };
   window.KBTC = st; // for debugging
@@ -1236,6 +1237,9 @@
   }
   function bind() {
     document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => showPage(b.dataset.page));
+    // global hover-tooltip toggle (hidden by default)
+    $('tipToggle').checked = !!S.showTooltip; KB.C.showTooltip = !!S.showTooltip;
+    $('tipToggle').onchange = e => { S.showTooltip = e.target.checked; KB.C.showTooltip = S.showTooltip; save(); document.querySelectorAll('.chart-tip').forEach(t => t.style.display = 'none'); };
     window.addEventListener('hashchange', () => { const p = pageFromHash(); if (location.hash === '#h6') history.replaceState(null, '', '#endings'); if (p && p !== S.page && $('page-' + p)) showPage(p); });
     document.querySelectorAll('#rangeBtns button').forEach(b => { b.classList.toggle('active', b.dataset.r === S.range); b.onclick = () => { S.range = b.dataset.r; save(); document.querySelectorAll('#rangeBtns button').forEach(x => x.classList.toggle('active', x === b)); tick(); }; });
     document.querySelectorAll('#overlays input').forEach(i => { i.checked = !!S.overlays[i.dataset.ov]; i.onchange = () => { S.overlays[i.dataset.ov] = i.checked; save(); tick(); }; });

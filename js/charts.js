@@ -1,6 +1,6 @@
 /* KalshiBTC — tiny canvas chart helpers (no external libraries) */
 (function (KB) {
-  const C = {};
+  const C = { showTooltip: false }; // global 'Show tooltip' setting (app.js sets it from localStorage)
   const COL = { grid: 'rgba(255,255,255,0.06)', axis: '#7d8590', text: '#c9d1d9', orange: '#f7931a' };
   C.COL = COL;
   function setup(canvas) {
@@ -71,8 +71,15 @@
     canvas._hoverBound = true;
     let tip = canvas.parentElement.querySelector('.chart-tip');
     if (!tip) { tip = document.createElement('div'); tip.className = 'chart-tip'; canvas.parentElement.appendChild(tip); }
+    let cross = canvas.parentElement.querySelector('.chart-cross');
+    if (!cross) { cross = document.createElement('div'); cross.className = 'chart-cross'; canvas.parentElement.appendChild(cross); }
     const move = e => {
       const ch = canvas._chart; if (!ch) return; const r = canvas.getBoundingClientRect(); const px = (e.touches ? e.touches[0].clientX : e.clientX) - r.left;
+      // vertical hover line (kept even when the tooltip box is hidden)
+      const inPlot = px >= ch.pad.l && px <= ch.w - ch.pad.r;
+      cross.style.display = inPlot ? 'block' : 'none'; cross.style.left = px + 'px';
+      cross.style.top = ch.pad.t + 'px'; cross.style.height = (ch.h - ch.pad.t - ch.pad.b) + 'px';
+      if (!C.showTooltip) { tip.style.display = 'none'; return; }
       const x = ch.xmin + (px - ch.pad.l) / (ch.w - ch.pad.l - ch.pad.r) * (ch.xmax - ch.xmin);
       const lines = [];
       for (const s of ch.o.series || []) { if (!s.pts.length || s.noTip) continue; let best = s.pts[0]; for (const p of s.pts) if (Math.abs(p[0] - x) < Math.abs(best[0] - x)) best = p; lines.push(`<span style="color:${s.color}">●</span> ${s.label || ''} ${ch.o.yfmt ? ch.o.yfmt(best[1], true) : best[1].toFixed(2)}`); }
@@ -81,7 +88,8 @@
       tip.style.display = 'block'; tip.style.left = Math.min(px + 12, ch.w - 170) + 'px'; tip.style.top = '8px';
     };
     canvas.addEventListener('mousemove', move); canvas.addEventListener('touchmove', move, { passive: true });
-    canvas.addEventListener('mouseleave', () => tip.style.display = 'none');
+    canvas.addEventListener('mouseleave', () => { tip.style.display = 'none'; cross.style.display = 'none'; });
+    canvas.addEventListener('touchend', () => { tip.style.display = 'none'; cross.style.display = 'none'; });
   }
   // bars: {bars:[{x(label), y, color, y2?, marker?}], ymin, ymax, yfmt, labelEvery, hlines}
   C.bars = function (canvas, o) {
