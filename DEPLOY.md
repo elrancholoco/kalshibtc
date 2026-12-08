@@ -172,3 +172,7 @@ If `/healthz` works but `/kalshi/...` fails, check the host's logs. The proxy on
 ## Not financial advice
 
 KalshiBTC estimates settlement probabilities for research and personal use. It is not financial advice, and it is not affiliated with Kalshi.
+
+
+## Stats data cache
+The server builds a 368-day endings cache from Coinbase on every start (host disks are ephemeral): ~40 s for the 15-minute approximation, ~10 minutes for exact 1-minute endings. No configuration is needed; set `DATA_DIR` to a persistent volume to keep it across restarts. Market-type thresholds are frozen constants in `js/regime.js` (see README).

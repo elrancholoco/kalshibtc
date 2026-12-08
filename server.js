@@ -13,13 +13,14 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 const cache = new Map();
 // ---------- /api/endings: 15-minute BRTI-proxy endings, built from Coinbase and cached in memory ----------
 // Ending at mark m (a :00/:15/:30/:45 ET boundary) = OHLC4 of the Coinbase 1-minute candle that starts at m-60 ("exact").
-// 180 days of 1-minute candles is ~260k bars (~870 requests), so the build is staged and throttled (~3 requests/s):
+// 368 days (360-day Stats window + 7 days of market-type lookback + 1) of 1-minute candles is ~530k bars (~1,770 requests),
+// so the build is staged and throttled (~3 requests/s, first full exact pass about 10 minutes):
 //   1) "approx": Coinbase 15-minute candles (granularity 900). The close of the bar that ends at the mark is used as the
-//      ending (58 requests for 180 days, ready in about 20 s). Measured against the exact proxy over 40 days:
+//      ending (118 requests for 368 days, ready in about 40 s). Measured against the exact proxy over 40 days:
 //      94.5% direction agreement on every 15-min change, 99.7% on moves of at least 0.10%.
 //   2) "exact": 1-minute candles, newest day first, replacing approx values as they arrive.
 // The cache lives in memory and in a JSON file (DATA_DIR or the OS temp dir); host disks are ephemeral, so a restart rebuilds.
-const END_DAYS = 180, END_STEP = 900, CB_CANDLES = 'https://api.exchange.coinbase.com/products/BTC-USD/candles';
+const END_DAYS = 368, END_STEP = 900, CB_CANDLES = 'https://api.exchange.coinbase.com/products/BTC-USD/candles';
 const E = { approx: new Map(), exact: new Map(), miss: new Set(), building: false, err: null, passes: 0, approxFrom: null, exactFrom: null, ver: 0, file: path.join(process.env.DATA_DIR || os.tmpdir(), 'kalshibtc-endings.json') };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let gate = Promise.resolve();
@@ -69,11 +70,12 @@ async function buildEndings() {
   } catch (e) { E.err = String(e.message || e); console.error('endings build:', E.err); }
   E.building = false;
 }
-function endingsPayload(days) {
-  const now = Math.floor(Date.now() / 1000), last = Math.floor(now / END_STEP) * END_STEP, start = last - days * 86400, px = [], ex = []; let nEx = 0, nAp = 0;
-  for (let m = start; m <= last; m += END_STEP) { const e = E.exact.get(m), a = E.approx.get(m); if (e != null) { px.push(Math.round(e * 100) / 100); ex.push('1'); nEx++; } else if (a != null) { px.push(Math.round(a * 100) / 100); ex.push('0'); nAp++; } else { px.push(null); ex.push('-'); } }
+// step 900 = every 15-minute ending; step 3600 = hourly endings only (the :00 ET marks, same BRTI proxy) for a 4x smaller payload
+function endingsPayload(days, step = END_STEP) {
+  const now = Math.floor(Date.now() / 1000), last = Math.floor(now / step) * step, start = last - days * 86400, px = [], ex = []; let nEx = 0, nAp = 0;
+  for (let m = start; m <= last; m += step) { const e = E.exact.get(m), a = E.approx.get(m); if (e != null) { px.push(Math.round(e * 100) / 100); ex.push('1'); nEx++; } else if (a != null) { px.push(Math.round(a * 100) / 100); ex.push('0'); nAp++; } else { px.push(null); ex.push('-'); } }
   const exactDays = E.exactFrom ? Math.max(0, (last - E.exactFrom) / 86400) : 0, approxDays = E.approxFrom ? Math.max(0, (last - E.approxFrom) / 86400) : 0;
-  return { ok: true, now, last, start, step: END_STEP, days, px, ex: ex.join(''), counts: { exact: nEx, approx: nAp, total: px.length }, status: { building: E.building, passes: E.passes, exactDays: Math.round(exactDays * 10) / 10, approxDays: Math.round(approxDays * 10) / 10, error: E.err, ver: E.ver } };
+  return { ok: true, now, last, start, step, days, maxDays: END_DAYS, px, ex: ex.join(''), counts: { exact: nEx, approx: nAp, total: px.length }, status: { building: E.building, passes: E.passes, exactDays: Math.round(exactDays * 10) / 10, approxDays: Math.round(approxDays * 10) / 10, error: E.err, ver: E.ver } };
 }
 buildEndings(); setInterval(buildEndings, 120000);
 
@@ -87,7 +89,8 @@ http.createServer((req, res) => {
     if (req.method !== 'GET') { res.writeHead(405); return res.end(); }
     const days = Math.max(1, Math.min(END_DAYS, parseInt(u.searchParams.get('days'), 10) || 30));
     if (!E.approx.size && !E.exact.size) { res.writeHead(503, { 'content-type': 'application/json', 'retry-after': '5' }); return res.end(JSON.stringify({ ok: false, building: E.building, error: E.err || 'building first pass', status: { building: E.building, error: E.err } })); }
-    const body = Buffer.from(JSON.stringify(endingsPayload(days)));
+    const step = u.searchParams.get('step') === '3600' ? 3600 : END_STEP;
+    const body = Buffer.from(JSON.stringify(endingsPayload(days, step)));
     const h = { 'content-type': 'application/json', 'cache-control': 'no-cache' };
     if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) { h['content-encoding'] = 'gzip'; res.writeHead(200, h); return res.end(zlib.gzipSync(body)); }
     res.writeHead(200, h); return res.end(body);

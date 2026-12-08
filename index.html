@@ -25,6 +25,7 @@
   <button data-page="m15">15-Min</button>
   <button data-page="endings">Endings</button>
   <button data-page="trends">Trends</button>
+  <button data-page="stats">Stats</button>
   <button data-page="track">Track record</button>
   <button data-page="tools">Alerts &amp; What-if</button>
   <button data-page="model">Model &amp; Settings</button>
@@ -260,6 +261,28 @@
   </div>
 </section>
 
+<!-- STATS: market types + same-time / weekday slot statistics -->
+<section class="page" id="page-stats">
+  <div class="card sx-cur" id="sxCur"><div class="muted">Loading market-type history…</div></div>
+  <div class="card">
+    <div class="sx-controls">
+      <label>Window <select id="sxDays"><option value="90">90 days (default)</option><option value="360">360 days</option><option value="180">180 days</option><option value="60">60 days</option><option value="30">30 days</option><option value="7">7 days</option><option value="3">3 days</option><option value="1">1 day</option></select></label>
+      <div class="seg" id="sxStep"><button data-step="900">15-min blocks</button><button data-step="3600">Hourly blocks</button></div>
+      <label>Market type <select id="sxType"></select></label>
+      <label>Weekday for the rankings <select id="sxWd"></select></label>
+    </div>
+    <div class="small muted" id="sxStatus"></div>
+    <div class="sx-summary" id="sxSummary"></div>
+    <div id="sxMix"></div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h3>Most consistent rising times <span class="small muted">ranked by the lower 95% bound, not the raw %</span></h3><div id="sxRiseWd"></div><div id="sxRiseAll"></div></div>
+    <div class="card"><h3>Most consistent falling times <span class="small muted">ranked by the lower 95% bound</span></h3><div id="sxFallWd"></div><div id="sxFallAll"></div></div>
+  </div>
+  <div class="card"><h3 id="sxTblTitle">Today's weekday vs all days, by ending time</h3><div class="st-wrap"><table class="tbl sttbl" id="sxTable"></table></div><div class="small muted" id="sxNote"></div></div>
+  <details class="card collapsible" id="sxHowBox"><summary><b>How market types are defined</b> <span class="muted small">(frozen thresholds, point-in-time labels)</span></summary><div id="sxHow" class="small"></div></details>
+</section>
+
 <!-- 6. TRACK RECORD -->
 <section class="page" id="page-track">
   <div class="card" id="trSummary"></div>
@@ -335,6 +358,7 @@
 <script src="js/model.js"></script>
 <script src="js/forecast.js"></script>
 <script src="js/sametime.js"></script>
+<script src="js/regime.js"></script>
 <script src="js/predict.js"></script>
 <script src="js/charts.js"></script>
 <script src="js/app.js"></script>

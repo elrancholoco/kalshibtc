@@ -141,3 +141,16 @@ details.collapsible>summary{cursor:pointer;padding:2px 0;list-style:none}details
 details.collapsible[open]>summary{margin-bottom:10px}
 @media (max-width:900px){.dec-head,.dec-main{grid-template-columns:1fr 1fr}.huge{font-size:44px}}
 @media (max-width:700px){.dec-head,.dec-main{grid-template-columns:1fr}}
+
+/* ---- Stats tab ---- */
+.sx-cur{display:grid;grid-template-columns:minmax(220px,300px) 1fr;gap:16px;align-items:center}
+.sx-cur .type{font-size:30px;font-weight:750;line-height:1.1}
+.sx-cur .inputs{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px}.sx-cur .stat .v{font-size:14px}
+.sx-controls{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-bottom:8px;font-size:13px;color:var(--muted)}
+.sx-summary{margin:10px 0;padding:10px 12px;border-left:3px solid var(--orange);background:var(--card2);border-radius:6px;font-size:14px}
+.sx-mix{display:flex;height:14px;border-radius:7px;overflow:hidden;margin:6px 0 2px}.sx-mix span{display:block;height:100%}
+.sx-mixlg{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:var(--muted)}.sx-mixlg i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.sxrank{margin-bottom:10px}.sxrank td.sig{color:var(--orange);font-weight:700}.sxrank tr.low td{color:var(--muted)}
+.badge-low{font-size:10px;color:#e3b341;border:1px solid #5a4a1a;border-radius:5px;padding:0 4px;margin-left:4px}
+.sx-sub{font-size:12px;color:var(--muted);margin:6px 0 4px;font-weight:650}
+@media (max-width:760px){.sx-cur{grid-template-columns:1fr}}

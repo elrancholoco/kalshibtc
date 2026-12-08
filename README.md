@@ -40,3 +40,25 @@ Not financial advice.
 - **Decision panel** (top): P(Up)/P(Down), market ask + fee-adjusted edge, Bet Rating 1–5 from a ridge-logistic ensemble (vol model, shrunk same-time rate, EMA/momentum, 60m polynomial) — walk-forward calibration shown on page. Not financial advice.
 - **Prediction graph**: SMA/EMA 5/15/60, multiple polynomial fits (window 15m–6h, order 1–6) with 24h MAE, forecast band to the contract close.
 - **Same-time trends**: up/down rate per ET ending slot over 7/30/60/90/180 days, fed by `GET /api/endings` (server-cached 15-min endings; exact 1-minute OHLC4 BRTI proxy, rebuilt at start).
+
+## Stats tab (#stats) — market types
+`GET /api/endings?days=N[&step=3600]` now caches **368 days** (360-day window + 7 days of lookback): 15-minute-candle
+approximations first (~40 s after a restart), then exact 1-minute OHLC4 endings newest-first (~10 min for the full year,
+throttled to ~3 Coinbase requests/s). `step=3600` returns hourly endings only. The page shows when it is still building.
+
+Every 15-minute mark is labelled using **only endings at or before that mark** (`js/regime.js`); a block's type is the
+type at its start. Inputs: z24 = 24h log return ÷ trailing-7d realized daily vol; 24h realized daily vol (rv24);
+3d / 7d returns; the run-up into the trailing-7d high and the pull-back from it; the drop into the trailing-7d low and
+the bounce from it; price vs a rising/falling 24h EMA. Rules, in order (thresholds frozen 2026-12-08 from 360 days):
+
+| Type | Rule | Calibration frequency |
+|---|---|---|
+| Large-rise correction | run-up into 7d high ≥ **+10.54%** (P90), now ≥ **1.5%** below the high, retraced ≤ **50%** of the run-up | 6.0% |
+| Declining correction | drop into 7d low ≥ **12.51%** (P90), now ≥ 1.5% above the low, recovered ≤ 50% | 6.5% |
+| Rising | z24 > **+0.58**, price above a rising 24h EMA | 18.4% |
+| Declining | z24 < **−0.58**, price below a falling 24h EMA | 21.6% |
+| Steady | otherwise, rv24 < **2.00%/day** (51st percentile) | 31.7% |
+| Variable (choppy) | otherwise, rv24 ≥ 2.00%/day | 15.9% |
+
+If both corrections apply, the more recent extreme wins. Slot stats rank by the Wilson 95% lower bound and mark
+Bonferroni / Benjamini-Hochberg-FDR significance (exact binomial, vs 50% and vs the type's base up rate).

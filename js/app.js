@@ -3,7 +3,7 @@
   const { U, D, M, C } = KB; const $ = id => document.getElementById(id);
   // ---------- settings ----------
   const DEFAULTS = { family: 'normal', nu: 4, volWin: 60, volW: 0.5, useBasis: true, useCal: true, wMktAgree: 0.7, wMktDisagree: 0.4, edgeMode: 'blend', noisePts: 2, contracts: 100,
-    baseline: 'prev', ladderHalf: 500, compare: true, range: '3H', overlays: { ema: true, reg: false, dayOpen: true, base: true, cone: true, brti: false }, m15Family: 'normal', m15VolWin: 30, endPoly: [3, 4], endInterval: 'm15', endHist: { m15: 6, h1: 24 }, endLines: { spot: false, trend: true }, endBands: true, endStripMethod: 'trend', trendLook: { m15: 45, h1: 180 }, trendDamp: 0.4, volScale: 1, btHours: { m15: 24, h1: 96 }, stDays: 30, stSlot: 'auto', stSort: { key: 'slot', asc: true }, pfHist: 3, pfMA: { ema15: true, sma60: true }, pfTrend: true, pfFits: null, pfFitsAuto: true, page: 'price', showTooltip: false };
+    baseline: 'prev', ladderHalf: 500, compare: true, range: '3H', overlays: { ema: true, reg: false, dayOpen: true, base: true, cone: true, brti: false }, m15Family: 'normal', m15VolWin: 30, endPoly: [3, 4], endInterval: 'm15', endHist: { m15: 6, h1: 24 }, endLines: { spot: false, trend: true }, endBands: true, endStripMethod: 'trend', trendLook: { m15: 45, h1: 180 }, trendDamp: 0.4, volScale: 1, btHours: { m15: 24, h1: 96 }, stDays: 30, stSlot: 'auto', stSort: { key: 'slot', asc: true }, pfHist: 3, pfMA: { ema15: true, sma60: true }, pfTrend: true, pfFits: null, pfFitsAuto: true, page: 'price', showTooltip: false, sxDays: 90, sxStep: 900, sxType: 'auto', sxWd: 'today' };
   const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('kbtc.settings') || '{}'));
   S.overlays = Object.assign({}, DEFAULTS.overlays, S.overlays || {});
   if (!Array.isArray(S.endPoly) || !S.endPoly.length) S.endPoly = DEFAULTS.endPoly.slice();
@@ -1202,6 +1202,102 @@
 
   function renderM15New(q) { try { ensTick(); if (st.ens && st.ens.model && !st.fitGrid && !st.fitBusy && st.cLong) startFitGrid(); if (!st.fitGrid && !st.fitBusy && st.cLong && st.longFrom != null && st.longFrom < Date.now() / 1000 - 40 * 3600) startFitGrid(); renderDecision(q); renderPred(q); renderSame(); } catch (e) { console.error(e); } }
 
+  // ---------- Stats tab: market types + same-time / weekday slot statistics ----------
+  const R = KB.R, SX_DAYS = 368; // 360-day window + 7 days of market-type lookback + 1
+  st.sx = null; st.sxLoading = false; st.sxErr = null; let sxKey = '';
+  async function loadStats() {
+    if (st.sxLoading) return; st.sxLoading = true;
+    try {
+      const r = await fetch(`/api/endings?days=${SX_DAYS}`, { cache: 'no-store' });
+      if (!r.ok) throw new Error('server cache warming up (HTTP ' + r.status + ')');
+      const j = await r.json(); const t0 = performance.now(); const L = R.labels(j.px);
+      st.sx = { id: (st.sx ? st.sx.id : 0) + 1, at: Date.now(), start: j.start, last: j.last, px: j.px, ex: j.ex, counts: j.counts, status: j.status, lab: L.lab, feats: L.feats, ms: performance.now() - t0 };
+      st.sxErr = null;
+    } catch (e) { st.sxErr = String(e.message || e); }
+    st.sxLoading = false; if (S.page === 'stats') { sxKey = ''; tick(); }
+  }
+  const sxStep = () => S.sxStep === 3600 ? 3600 : 900;
+  const sxPct = (x, d = 0) => x == null ? '—' : (x * 100).toFixed(d) + '%';
+  const sxSgn = (x, d = 2) => x == null ? '—' : (x >= 0 ? '+' : '') + x.toFixed(d);
+  function sxSig(x, dir) { // adjusted-significance marker vs a 50/50 coin (B = Bonferroni, F = Benjamini-Hochberg FDR q<0.05), and vs the type's base rate
+    const side = dir === 'up' ? x.up > x.n / 2 : x.down > x.n / 2;
+    const a = side && x.bonf50 ? 'B' : side && x.fdr50 ? 'F' : '', b = x.bonf ? 'B' : x.fdr ? 'F' : '';
+    return [a, b];
+  }
+  function sxRankTable(ss, dir, title, top) {
+    const rows = R.rank(ss, dir, top);
+    if (!rows.length) return `<div class="sx-sub">${title}</div><div class="small muted">No ${dir === 'up' ? 'rising' : 'falling'} slots with data.</div>`;
+    return `<div class="sx-sub">${title}</div><table class="tbl sxrank"><tr><th>#</th><th style="text-align:left">Ending (ET)</th><th>${dir === 'up' ? 'Up' : 'Down'} %</th><th>n</th><th>95% CI (Wilson)</th><th>Avg move</th><th title="Multiple-testing-adjusted significance vs 50% / vs this type's base up rate. B = Bonferroni (p < 0.05 / number of slots), F = Benjamini-Hochberg FDR q < 0.05, — = not significant after adjustment">Adj. sig.</th></tr>${rows.map((x, i) => {
+      const k = dir === 'up' ? x.up : x.down, ci = dir === 'up' ? x.ciUp : x.ciDown, [a, b] = sxSig(x, dir);
+      return `<tr class="${x.low ? 'low' : ''}"><td>${i + 1}</td><td style="text-align:left">${x.label}${x.low ? '<span class="badge-low">n&lt;10</span>' : ''}</td><td class="${dir === 'up' ? 'up' : 'dn'}">${(k / x.n * 100).toFixed(0)}%</td><td>${k}/${x.n}</td><td>${sxPct(ci[0])}–${sxPct(ci[1])}</td><td class="${x.avg > 0 ? 'up' : x.avg < 0 ? 'dn' : ''}">${sxSgn(x.avg, 3)}%</td><td class="${a || b ? 'sig' : 'muted'}">${a || '—'} / ${b || '—'}</td></tr>`;
+    }).join('')}</table>`;
+  }
+  function renderStats() {
+    if (!st.sx && !st.sxLoading) loadStats();
+    else if (st.sx && Date.now() - st.sx.at > 180000 && !st.sxLoading) loadStats();
+    const sx = st.sx, step = sxStep(), now = Date.now() / 1000;
+    // control state
+    document.querySelectorAll('#sxStep button').forEach(b => b.classList.toggle('active', +b.dataset.step === step));
+    if (!sx) { $('sxCur').innerHTML = `<div class="muted">${st.sxErr ? 'Stats data unavailable: ' + U.esc(st.sxErr) + ' — retrying.' : 'Loading 368 days of 15-minute endings from the server cache…'}</div>`; if (st.sxErr && !st.sxLoading) setTimeout(() => { if (S.page === 'stats') loadStats(); }, 8000); return; }
+    const n = sx.lab.length, curType = sx.lab[n - 1], f = sx.feats[n - 1];
+    const hourStartIdx = Math.floor(sx.last / 3600) * 3600, hIdx = (hourStartIdx - sx.start) / 900, curTypeH = sx.lab[hIdx];
+    const sel = S.sxType && S.sxType !== 'auto' ? S.sxType : (curType || 'all'), selName = sel === 'all' ? 'All markets' : sel === 'sv' ? 'Steady + Variable' : R.NAME[sel];
+    const days = +S.sxDays || 90, wdToday = R.weekdayOf(now), wdSel = S.sxWd == null || S.sxWd === 'today' ? wdToday : +S.sxWd;
+    const nextEnd = Math.floor(now / step) * step + step, curSlot = R.slotOf(nextEnd, step);
+    const key = [sx.id, step, days, sel, wdSel, curSlot, curType].join('|');
+    // selects (rebuilt only when needed)
+    const typeOpts = [['auto', `Auto — current: ${curType ? R.NAME[curType] : '—'}`], ['all', 'All markets'], ['sv', 'Steady + Variable combined'], ...R.TYPES.map(t => [t.id, t.name])];
+    if ($('sxType').dataset.k !== (curType || '')) { $('sxType').innerHTML = typeOpts.map(([v, l]) => `<option value="${v}">${l}</option>`).join(''); $('sxType').dataset.k = curType || ''; }
+    $('sxType').value = S.sxType || 'auto'; $('sxDays').value = String(days);
+    if (!$('sxWd').options.length) $('sxWd').innerHTML = `<option value="today">Today (${ST.WEEKDAYS[wdToday]})</option>` + ST.WEEKDAYS.map((w, i) => `<option value="${i}">${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][i]}</option>`).join('');
+    $('sxWd').value = S.sxWd == null ? 'today' : String(S.sxWd);
+    if (key === sxKey) return; sxKey = key;
+    // current type card
+    const inp = f ? [
+      ['24h move / daily vol (z24)', sxSgn(f.z24, 2) + 'σ', f.z24 > 0 ? 'green' : 'red'], ['Realized vol (24h)', `${(f.rv24 * 100).toFixed(2)}%/day · ${R.volPct(f.rv24)}th pct`, ''],
+      ['3-day return', sxSgn(f.r3 * 100) + '%', f.r3 > 0 ? 'green' : 'red'], ['7-day return', sxSgn(f.r7 * 100) + '%', f.r7 > 0 ? 'green' : 'red'],
+      ['From 7d high', `−${(f.pull * 100).toFixed(2)}% (run-up into it +${(f.runup * 100).toFixed(1)}%)`, ''], ['Off 7d low', `+${(f.bounce * 100).toFixed(2)}% (drop into it −${(f.drop * 100).toFixed(1)}%)`, ''],
+      ['vs 24h EMA', `${f.aboveEma ? 'above' : 'below'} · EMA ${f.emaSlope > 0 ? 'rising' : 'falling'}`, f.aboveEma ? 'green' : 'red']] : [];
+    $('sxCur').innerHTML = `<div><div class="small muted">Current market type <span class="tag">auto-detected at ${U.fmtNyTime(sx.last)} ET</span></div><div class="type" style="color:${R.COLOR[curType] || 'var(--text)'}">${curType ? R.NAME[curType] : '—'}</div><div class="small muted">${step === 3600 ? `Current hourly block (started ${U.fmtNyTime(hourStartIdx)} ET): ${curTypeH ? R.NAME[curTypeH] : '—'}. ` : ''}Stats below use: <b>${selName}</b>${S.sxType && S.sxType !== 'auto' ? ' (manual override)' : ' (auto)'}.</div></div><div class="inputs">${inp.map(([l, v, c]) => stat(l, v, c)).join('')}</div>`;
+    // data status
+    const stt = sx.status || {}, building = stt.building || (stt.approxDays || 0) + 0.5 < SX_DAYS;
+    const exPct = sx.counts.total ? sx.counts.exact / sx.counts.total * 100 : 0;
+    $('sxStatus').innerHTML = `Data: server cache /api/endings · ${sx.counts.exact.toLocaleString()} exact 1-minute OHLC4 endings + ${sx.counts.approx.toLocaleString()} 15-minute-candle approximations (${exPct.toFixed(0)}% exact; approximation agrees on direction 94.5% overall, 99.7% on moves ≥ 0.10%) over ${(stt.approxDays || 0).toFixed(0)} days.` + (building || (stt.exactDays || 0) + 0.5 < SX_DAYS ? ` <span class="orange">Still building: ${(stt.approxDays || 0).toFixed(0)} of ${SX_DAYS} days loaded, exact 1-minute endings for the newest ${(stt.exactDays || 0).toFixed(0)} days so far (the 360-day view fills in over ~10 minutes after a server restart).</span>` : '') + (days + 7 > (stt.approxDays || 0) ? ` <span class="orange">The ${days}-day window needs ${days + 7} days of history; only ${(stt.approxDays || 0).toFixed(0)} are loaded, so older blocks are missing.</span>` : '');
+    // blocks and statistics
+    const bl = R.blocks(sx, sx.lab, step, days, sel, sx.last), all = R.slotStats(bl, step), wdS = R.slotStats(bl, step, wdSel), wdT = wdSel === wdToday ? wdS : R.slotStats(bl, step, wdToday);
+    const blAll = R.blocks(sx, sx.lab, step, days, 'all', sx.last), mix = {}; for (const b of blAll) mix[b.type] = (mix[b.type] || 0) + 1;
+    const wdName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][wdSel], unit = step === 3600 ? 'hourly' : '15-min';
+    $('sxMix').innerHTML = `<div class="small muted" style="margin-top:6px">Market-type mix of all ${blAll.length.toLocaleString()} ${unit} blocks in the last ${days} day${days > 1 ? 's' : ''} (type at block start):</div><div class="sx-mix">${R.TYPES.map(t => mix[t.id] ? `<span title="${t.name} ${(mix[t.id] / blAll.length * 100).toFixed(1)}%" style="width:${mix[t.id] / blAll.length * 100}%;background:${t.color}"></span>` : '').join('')}</div><div class="sx-mixlg">${R.TYPES.map(t => `<span><i style="background:${t.color}"></i>${t.name} ${blAll.length ? ((mix[t.id] || 0) / blAll.length * 100).toFixed(0) : 0}%</span>`).join('')}</div>`;
+    // summary
+    const topU = R.rank(all, 'up', 1)[0], topD = R.rank(all, 'down', 1)[0], topW = R.rank(wdS, 'up', 1)[0];
+    const anySig = all.slots.some(x => x.bonf50 || x.fdr50 || x.bonf || x.fdr);
+    const one = (x, d) => x ? `<b>${x.label}</b> (${d === 'up' ? x.up : x.down} of ${x.n} ${unit === 'hourly' ? 'hours' : 'blocks'} ${d}, ${((d === 'up' ? x.up : x.down) / x.n * 100).toFixed(0)}%, 95% CI ${sxPct((d === 'up' ? x.ciUp : x.ciDown)[0])}–${sxPct((d === 'up' ? x.ciUp : x.ciDown)[1])})` : '—';
+    $('sxSummary').innerHTML = !bl.length ? `No ${selName} ${unit} blocks in the last ${days} day${days > 1 ? 's' : ''}. Pick a longer window or another market type.` :
+      `${sel === 'all' ? 'Across <b>all market types</b>' : `In <b>${selName}</b> markets`} over <b>${days} day${days > 1 ? 's' : ''}</b> (${bl.length.toLocaleString()} ${unit} blocks, overall up rate ${(all.base * 100).toFixed(1)}%), the most reliable up slot is ${one(topU, 'up')} and the most reliable down slot is ${one(topD, 'down')}. On ${wdName}s the best up slot is ${one(topW, 'up')}. ${anySig ? '<span class="orange">Some slots survive the multiple-testing adjustment (see Adj. sig.).</span>' : `<span class="muted">None of the ${all.tests} slots survives the multiple-testing adjustment, so these look like chance-level skews.</span>`}`;
+    const top = step === 3600 ? 5 : 8;
+    $('sxRiseWd').innerHTML = sxRankTable(wdS, 'up', `${wdName}s (${wdS.N} blocks)`, top);
+    $('sxRiseAll').innerHTML = sxRankTable(all, 'up', `All weekdays (${all.N} blocks)`, top);
+    $('sxFallWd').innerHTML = sxRankTable(wdS, 'down', `${wdName}s (${wdS.N} blocks)`, top);
+    $('sxFallAll').innerHTML = sxRankTable(all, 'down', `All weekdays (${all.N} blocks)`, top);
+    // weekday-vs-all table
+    $('sxTblTitle').innerHTML = `Today's weekday (${ST.WEEKDAYS[wdToday]}) vs all days, by ending time <span class="small muted">${selName} · ${days} d · ${unit}</span>`;
+    const cell = x => x.n ? `<td style="${heat(x.upPct)}">${x.upPct.toFixed(0)}%</td><td>${x.n}${x.low ? '<span class="badge-low">n&lt;10</span>' : ''}</td><td class="${x.avg > 0 ? 'up' : x.avg < 0 ? 'dn' : ''}">${sxSgn(x.avg, 3)}%</td>` : '<td>—</td><td>0</td><td>—</td>';
+    $('sxTable').innerHTML = `<thead><tr><th>Ending (ET)</th><th>${ST.WEEKDAYS[wdToday]} up %</th><th>n</th><th>${ST.WEEKDAYS[wdToday]} avg</th><th>All days up %</th><th>n</th><th>All avg</th><th>Diff (pts)</th><th title="Adjusted significance of the all-days up rate vs 50% / vs the type's base rate">Adj. sig.</th></tr></thead><tbody>${all.slots.map((x, i) => {
+      const w = wdT.slots[i], isC = i === curSlot, [a, b] = sxSig(x, x.up >= x.down ? 'up' : 'down');
+      return `<tr class="${isC ? 'cur' : ''}"><td>${x.label}${isC ? ' <span class="tag">next close</span>' : ''}</td>${cell(w)}${cell(x)}<td class="${w.n && x.n ? (w.upPct - x.upPct > 0 ? 'up' : 'dn') : ''}">${w.n && x.n ? sxSgn(w.upPct - x.upPct, 0) : '—'}</td><td class="sig" style="color:var(--orange)">${a || b ? `${a || '—'} / ${b || '—'}` : ''}</td></tr>`;
+    }).join('')}</tbody>`;
+    { const tr = $('sxTable').querySelector('tr.cur'), wrap = $('sxTable').parentElement; if (tr && wrap) wrap.scrollTop = Math.max(0, tr.offsetTop - 140); }
+    $('sxNote').innerHTML = `<b>Up</b> = the block's ending (BRTI proxy: OHLC4 of the 1-minute candle before the mark) is above the previous ${unit} ending; a block counts toward a market type if that was the type at the block's <b>start</b>, using only data available then. Weekday = ET weekday of the ending. With ${all.tests} slots tested, about ${Math.round(all.tests * 0.05)} would look "significant" at p&lt;0.05 by chance alone, so the <b>Adj. sig.</b> column only marks slots that survive Bonferroni (<b>B</b>, p &lt; 0.05/${all.tests}) or Benjamini-Hochberg FDR (<b>F</b>, q &lt; 0.05), first against 50/50 and then against this type's own up rate (${(all.base * 100).toFixed(1)}%). Exact two-sided binomial tests. <span class="badge-low">n&lt;10</span> = low sample; treat as anecdote. Consecutive days share regimes and news, so samples are not fully independent and even adjusted results overstate certainty. Not financial advice.`;
+    const T = R.T, cf = T.calib.freq;
+    $('sxHow').innerHTML = `<p>Every 15-minute mark gets a type computed <b>only from endings at or before that mark</b> (checked: truncating or scrambling all later data leaves every sampled label unchanged). A block's type is the type at its start. Rules, checked in this order:</p><ol>
+      <li><b>Large-rise correction</b> — the rise into the trailing-7-day high (from the lowest point before it inside those 7 days) is at least <b>+${(T.RUN * 100).toFixed(2)}%</b> (the top 10% of such rises), and price is now at least <b>${(T.PULL * 100).toFixed(1)}%</b> below that high but has given back no more than <b>${(T.RETRACE * 100).toFixed(0)}%</b> of the rise.</li>
+      <li><b>Declining correction</b> — mirror image: a drop into the trailing-7-day low of at least <b>−${(T.DROP * 100).toFixed(2)}%</b> (bottom 10%), now bounced at least ${(T.PULL * 100).toFixed(1)}% off the low and recovered no more than ${(T.RETRACE * 100).toFixed(0)}% of the drop. (If both apply, the more recent extreme wins.)</li>
+      <li><b>Rising</b> — z24 &gt; <b>+${T.Z}</b> (24-hour log return ÷ trailing 7-day realized daily volatility), price above its 24-hour EMA, and the EMA rising over the last hour.</li>
+      <li><b>Declining</b> — z24 &lt; <b>−${T.Z}</b>, price below a falling 24-hour EMA.</li>
+      <li><b>Steady</b> / <b>Variable (choppy)</b> — everything else, split by 24-hour realized volatility below / above <b>${(T.VOL * 100).toFixed(2)}%/day</b> (the 51st percentile).</li></ol>
+      <p>Thresholds were set by percentile over ${T.calib.days} days of Coinbase BTC-USD 15-minute endings (to ${T.calib.to}, ${T.calib.marks.toLocaleString()} marks) and then frozen. Calibration frequencies: Steady ${cf.steady}%, Variable ${cf.variable}%, Rising ${cf.rising}%, Declining ${cf.declining}%, Large-rise correction ${cf.lrc}%, Declining correction ${cf.dc}%. Thresholds chosen on the same history they describe are in-sample; frequencies will drift as new data arrives.</p>`;
+  }
+
   // ---------- model text ----------
   function renderModelText() {
     $('modelText').innerHTML = `<h3>How KalshiBTC works</h3>
@@ -1221,7 +1317,7 @@
     const p = S.page;
     try {
       if (p === 'price') renderPrice(c); else if (p === 'updown') renderUpDown(c); else if (p === 'ladder') renderLadder(c);
-      else if (p === 'm15') { renderM15(); renderM15New(compute15()); } else if (p === 'endings') renderEnd(); else if (p === 'trends') renderTrends(c); else if (p === 'tools') { renderWhatIf(c); }
+      else if (p === 'm15') { renderM15(); renderM15New(compute15()); } else if (p === 'endings') renderEnd(); else if (p === 'trends') renderTrends(c); else if (p === 'stats') renderStats(); else if (p === 'tools') { renderWhatIf(c); }
       else if (p === 'model') renderModelText();
     } catch (e) { console.error(e); }
     checkAlerts(c); logLive(c);
@@ -1237,6 +1333,11 @@
   }
   function bind() {
     document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => showPage(b.dataset.page));
+    // Stats tab controls
+    $('sxDays').onchange = e => { S.sxDays = +e.target.value; save(); sxKey = ''; tick(); };
+    $('sxType').onchange = e => { S.sxType = e.target.value; save(); sxKey = ''; tick(); };
+    $('sxWd').onchange = e => { S.sxWd = e.target.value; save(); sxKey = ''; tick(); };
+    document.querySelectorAll('#sxStep button').forEach(b => b.onclick = () => { S.sxStep = +b.dataset.step; save(); sxKey = ''; tick(); });
     // global hover-tooltip toggle (hidden by default)
     $('tipToggle').checked = !!S.showTooltip; KB.C.showTooltip = !!S.showTooltip;
     $('tipToggle').onchange = e => { S.showTooltip = e.target.checked; KB.C.showTooltip = S.showTooltip; save(); document.querySelectorAll('.chart-tip').forEach(t => t.style.display = 'none'); };
