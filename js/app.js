@@ -1003,6 +1003,44 @@
     const share = s => votes.reduce((a, v) => a + (v.up === s ? 1 : v.up === 0 ? 0.5 : 0), 0) / votes.length;
     return { f, pUp, pSpot, pTrend, eta, parts, tod, basis, trained: !!model, nTrain: e ? e.n : 0, agree: { UP: share(1), DOWN: share(-1) }, strike, votes };
   }
+
+  // ---- comprehensive 15-min model (js/m15model.js + js/m15coef.js): per-minute ridge-logistic on the vol-band odds + trend signals ----
+  const MM = KB.MM;
+  const CM_GROUP = { lv: 'vol', vr: 'vol', lvvr: 'vol', m1: 'mom', m5: 'mom', m15: 'mom', m30: 'mom', m60: 'mom', ema15: 'ema', cross: 'ema', e60s: 'ema', pb1: 'prev', pb2: 'prev', streak: 'prev', lin30: 'poly', q60: 'poly' };
+  const CM_GNAME = { vol: 'Volatility bands (distance to price to beat)', mom: 'Momentum 1–60 min', ema: 'EMA 15 / EMA 5×60 / EMA 60 slope', prev: 'Previous blocks & streak', poly: 'Polynomial fits (30-min linear, 60-min quadratic)' };
+  function compModel(q) {
+    const coef = KB.M15COEF; if (!coef || !MM || !q || !q.beat || st.spot == null) return null;
+    const nowS = Date.now() / 1000, bars = endBars(), lastT = Math.floor(nowS / 60) * 60 - 60;   // bar start of the last complete minute
+    const N = 1500, cl = new Float64Array(N + 1); let have = 0, last = NaN;
+    for (let j = 0; j < N; j++) { const b = bars.get(lastT - (N - 1 - j) * 60); if (b) { last = b.close; have++; } cl[j] = last; }
+    if (have < N * 0.9) return null;
+    for (let j = 0; j < N && !(cl[j] > 0); j++) { const f = cl.find(v => v > 0); cl[j] = f; }  // back-fill a leading gap
+    cl[N] = st.spot;                                                                           // live price as the current point
+    const elapsed = (nowS - q.w0) / 60, mdl = MM.modelFor(coef, Math.floor(clampN(elapsed, 0, 14)));
+    const w = sameMap(), e0 = w.get(q.w0), e1 = w.get(q.w0 - 900), e2 = w.get(q.w0 - 1800);
+    const prev = [e0 && e1 ? e0 / e1 - 1 : NaN, e1 && e2 ? e1 / e2 - 1 : NaN];
+    let streak = 0, dir = 0; for (let j = 0; j < 12; j++) { const a = w.get(q.w0 - j * 900), b = w.get(q.w0 - (j + 1) * 900); if (!a || !b) break; const d = a >= b ? 1 : -1; if (!dir) dir = d; if (d !== dir) break; streak += d; }
+    const sig = MM.sig(cl, N, 60); if (!(sig > 0)) return null;
+    let locked = null; if (q.T < 60) { const ws = st.samples.filter(x => x.t >= q.w1 - 60); if (ws.length) locked = U.mean(ws.map(x => x.p)) + (q.basis || 0); }
+    const d = M.dist({ S: st.spot + (q.basis || 0), Tsec: q.T, sigmaMin: sig, pDir: 0.5, family: 'normal', lockedAvg: locked });
+    const pVol = d.probAbove(q.beat.v), zd = U.normInv(clampN(pVol, 1e-6, 1 - 1e-6));
+    const f = MM.features(cl, N, st.spot, q.beat.v, q.T, { prev, streak }, { zd }); if (!f) return null;
+    const sc = MM.score(mdl, f), pUp = sc.p;
+    const groups = {}; for (const pt of sc.parts) { const g = CM_GROUP[pt.id] || 'other'; groups[g] = (groups[g] || 0) + pt.c; }
+    const sigm = x => 1 / (1 + Math.exp(-x));
+    const gParts = Object.entries(groups).map(([g, c]) => ({ g, c, effect: g === 'vol' ? null : pUp - sigm(sc.eta - c) })).filter(x => x.g !== 'vol').sort((a, b) => Math.abs(b.effect) - Math.abs(a.effect));
+    const feats = sc.parts.filter(x => CM_GROUP[x.id] !== 'vol').map(x => ({ id: x.id, c: x.c, z: f[x.id], effect: pUp - sigm(sc.eta - x.c) })).sort((a, b) => Math.abs(b.effect) - Math.abs(a.effect));
+    return { pUp, pVol, zd, f, e: mdl.e, elapsed, sc, gParts, feats, prev, streak, sig, coef };
+  }
+  const clampN = (x, a, b) => Math.max(a, Math.min(b, x));
+  // bet rating from the fee-adjusted edge of the comprehensive model against the live Kalshi ask (levels tested on Kalshi history)
+  function compRate(pUp, mk, fee, coef) {
+    const conf = MM.rate(coef, pUp);
+    if (!mk || !(mk.yesAsk > 0 && mk.yesAsk < 1) || !(mk.noAsk > 0 && mk.noAsk < 1)) return { rating: null, conf };
+    const eY = pUp - mk.yesAsk - fee(mk.yesAsk), eN = (1 - pUp) - mk.noAsk - fee(mk.noAsk), side = eY >= eN ? 'UP' : 'DOWN', edge = Math.max(eY, eN);
+    const lv = coef.rating.edge.find(b => edge > b.lo && edge <= b.hi) || coef.rating.edge[0];
+    return { rating: lv.r, side, edge, price: side === 'UP' ? mk.yesAsk : mk.noAsk, lv, conf };
+  }
   const STAR = n => '★'.repeat(n) + '<span class="off">' + '☆'.repeat(5 - n) + '</span>';
   const RATING_WORD = ['', 'Avoid', 'Weak', 'Marginal', 'Good', 'Strong'];
   function renderDecision(q) {
@@ -1014,14 +1052,17 @@
     $('dcStrike').textContent = beat ? U.usd(beat.v) : 'n/a';
     $('dcStrikeSub').innerHTML = beat ? (beat.proxy ? 'Coinbase proxy for the window-start BRTI average' : 'Kalshi target = window-start BRTI average') : 'unavailable';
     if (beat) { const d = q.Sx - beat.v; $('dcDist').innerHTML = `<span class="${d >= 0 ? 'green' : 'red'}">${U.signed(d, 2)}</span>`; $('dcDistSub').textContent = `${U.signed((q.Sx / beat.v - 1) * 100, 3)}% · spot ${U.usd(q.Sx)}${q.basis ? ' (incl. BRTI basis)' : ''}`; } else { $('dcDist').textContent = '—'; $('dcDistSub').textContent = ''; }
+    const cm = compModel(q); renderComp(q, cm);
     const en = liveEnsemble(q);
-    if (!en) { $('dcUp').textContent = '—'; $('dcDown').textContent = '—'; $('dcUpMk').textContent = beat ? 'Loading price history…' : 'Price to beat unavailable'; $('dcDownMk').textContent = ''; $('dcStars').innerHTML = '—'; $('dcRec').textContent = ''; $('dcWhy').innerHTML = ''; return; }
+    if (!en) { if (cm) { $('dcWhy').innerHTML = ''; return; } $('dcUp').textContent = '—'; $('dcDown').textContent = '—'; $('dcUpMk').textContent = beat ? 'Loading price history…' : 'Price to beat unavailable'; $('dcDownMk').textContent = ''; $('dcStars').innerHTML = '—'; $('dcRec').textContent = ''; $('dcWhy').innerHTML = ''; return; }
     const fee = p => U.takerFeePerContract(p, S.contracts, 1);
     const rate = P.rate(en.pUp, mk, fee, en.agree);
-    $('dcUp').textContent = Math.round(en.pUp * 100) + '%'; $('dcDown').textContent = Math.round((1 - en.pUp) * 100) + '%';
+    if (!cm) { $('dcUp').textContent = Math.round(en.pUp * 100) + '%'; $('dcDown').textContent = Math.round((1 - en.pUp) * 100) + '%'; }
     const side = (name, p, ask) => { if (!mk || !(ask > 0 && ask < 1)) return '<span class="muted">no Kalshi quote</span>'; const f = fee(ask), e = p - ask - f; return `Market ${name} ask <b>${U.cents(ask)}</b> (implied ${U.pct(ask, 0)}) · fee ${U.cents(f)} · edge <b class="${e > 0 ? 'green' : 'red'}">${U.pts(e)}</b>`; };
-    $('dcUpMk').innerHTML = side('Yes', en.pUp, mk && mk.yesAsk); $('dcDownMk').innerHTML = side('No', 1 - en.pUp, mk && mk.noAsk);
-    if (rate && rate.rating) {
+    const oldP = cm ? cm.pUp : en.pUp; $('dcUpMk').innerHTML = side('Yes', oldP, mk && mk.yesAsk); $('dcDownMk').innerHTML = side('No', 1 - oldP, mk && mk.noAsk);
+    $('dcOldSum').innerHTML = `5-signal ensemble: <b>${U.pct(en.pUp, 1)} Up</b>` + (rate && rate.rating ? ` · old rating ${rate.rating}/5${rate.side ? ' ' + rate.side : ''}` : '');
+    if (cm) { /* headline rating comes from the comprehensive model (renderComp) */ }
+    else if (rate && rate.rating) {
       $('dcStars').innerHTML = STAR(rate.rating) + ` <span style="font-size:20px;color:var(--text)">${rate.rating}/5</span>`;
       $('dcRec').innerHTML = rate.side ? `Bet <span class="${rate.side === 'UP' ? 'green' : 'red'}">${rate.side}</span> · ${RATING_WORD[rate.rating]}` : `<span class="muted">No bet</span> · ${RATING_WORD[rate.rating]}`;
       $('dcRatingWhy').textContent = `Best side ${rate.best.side}: edge after fee ${U.pts(rate.best.edge)}; ${Math.round(rate.agree * 100)}% of signals agree; confidence factor ${rate.fConf.toFixed(2)}. 5 needs ≥10 pts of edge with full agreement.`;
@@ -1048,6 +1089,62 @@
       const bins = c.bins.filter(b => b.n >= 8).map(b => `${Math.round(b.p * 100)}→${Math.round(b.y * 100)}%`).join(', ');
       $('dcCheck').innerHTML = `<b>Calibration check</b> (walk-forward, past 24 h, ${c.n} forecasts at 5/10/14 min before each close, weights refit every ${P.CFG.refitHours} h on earlier data only): ensemble log loss <b>${c.ens.ll.toFixed(4)}</b> / Brier <b>${c.ens.brier.toFixed(4)}</b> vs spot-centred vol model ${c.spot.ll.toFixed(4)} / ${c.spot.brier.toFixed(4)} vs coin-flip ${c.coin.ll.toFixed(4)} / ${c.coin.brier.toFixed(4)} → ensemble is <b class="${better ? 'green' : 'red'}">${better ? 'better' : 'worse'}</b> by ${Math.abs(d).toFixed(1)}% in log loss. Predicted→observed Up rate by bin: ${bins || 'n/a'}. Longer windows (7 and 30 days, run offline) show the gap shrinking to roughly zero, so treat the ensemble as “about as good as the plain volatility model”.`;
     } else $('dcCheck').textContent = st.ens && st.ens.checkBusy ? 'Running 24 h calibration check…' : 'Ensemble weights and calibration check load after ~100 h of 1-minute candles (a few seconds).';
+  }
+
+
+  function renderComp(q, cm) {
+    const coef = KB.M15COEF, mk = q.mkt, fee = p => U.takerFeePerContract(p, S.contracts, 1);
+    if (!cm) { $('cmLine').innerHTML = '<span class="muted">Comprehensive model: waiting for 25 h of 1-minute history and the price to beat…</span>'; $('cmTbl').innerHTML = ''; return; }
+    const r = compRate(cm.pUp, mk, fee, coef), pick = cm.pUp >= 0.5 ? 'UP' : 'DOWN';
+    $('dcUp').textContent = Math.round(cm.pUp * 100) + '%'; $('dcDown').textContent = Math.round((1 - cm.pUp) * 100) + '%';
+    const cl = r.conf.level;
+    if (r.rating) {
+      const L = r.lv, bet = r.rating >= 3;
+      $('dcStars').innerHTML = STAR(r.rating) + ` <span style="font-size:20px;color:var(--text)">${r.rating}/5</span>`;
+      $('dcRec').innerHTML = bet ? `Bet <span class="${r.side === 'UP' ? 'green' : 'red'}">${r.side}</span> at ${U.cents(r.price)} · ${RATING_WORD[r.rating]}${L.ci95[0] < 0 ? ' <span class="muted small">(edge not proven)</span>' : ''}` : `<span class="muted">No bet</span> · ${RATING_WORD[r.rating]} (best side ${r.side})`;
+      $('dcRatingWhy').innerHTML = `Model edge after fee on ${r.side}: <b class="${r.edge > 0 ? 'green' : 'red'}">${U.pts(r.edge)}</b>. Tested over ${coef.rating.edgeDays} days of real Kalshi quotes, this level (${L.lo <= -1 ? '≤ 0' : (L.lo * 100).toFixed(0) + '–' + (L.hi >= 1 ? '∞' : (L.hi * 100).toFixed(0))} pts) returned <b class="${L.pnlPerBet > 0 ? 'green' : 'red'}">${L.pnlPerBet >= 0 ? '+' : ''}${(L.pnlPerBet * 100).toFixed(1)}¢</b>/contract (${L.n.toLocaleString()} bets, 95% CI ${(L.ci95[0] * 100).toFixed(1)} to ${(L.ci95[1] * 100).toFixed(1)}¢).`;
+    } else {
+      $('dcStars').innerHTML = '<span class="muted" style="font-size:18px">n/a</span>';
+      $('dcRec').innerHTML = `<span class="muted">No Kalshi quote</span> · model leans <span class="${pick === 'UP' ? 'green' : 'red'}">${pick}</span>`;
+      $('dcRatingWhy').textContent = 'The 1–5 rating needs a live Kalshi ask (it rates the edge after fees).';
+    }
+    const top = cm.gParts.slice(0, 3).map(g => `${CM_GNAME[g.g].split(' (')[0]} <b class="${g.effect >= 0 ? 'green' : 'red'}">${g.effect >= 0 ? '+' : ''}${(g.effect * 100).toFixed(1)}</b>`).join(' · ');
+    $('cmLine').innerHTML = `<b>Comprehensive model</b> (minute ${cm.e} of 15): <b class="${pick === 'UP' ? 'green' : 'red'}">${U.pct(Math.max(cm.pUp, 1 - cm.pUp), 1)} ${pick}</b> · confidence level ${r.conf.rating}/5 (blocks at this level were right <b>${U.pct(cl.hitRate, 1)}</b> of the time out of sample, n=${cl.n.toLocaleString()}) · volatility bands alone: ${U.pct(cm.pVol, 1)} Up · trend signals: ${top} pts`;
+    const row = (a, b, c, cls) => `<tr><td>${a}</td><td>${b}</td><td class="${cls || ''}">${c}</td></tr>`;
+    const zs = v => U.signed(v, 2);
+    const rd = { m1: 'σ', m5: 'σ', m15: 'σ', m30: 'σ', m60: 'σ', ema15: 'σ', cross: 'σ', e60s: 'σ', pb1: 'σ', pb2: 'σ', streak: ' blocks', lin30: 'σ to close', q60: 'σ to close' };
+    let rows = row('Volatility bands (spot vs price to beat, 60-min realized vol)', `${zs(cm.zd)}σ from strike, vol ${(cm.sig * 100).toFixed(3)}%/√min`, `${U.pct(cm.pVol, 1)} Up`);
+    for (const g of cm.gParts) {
+      const fs = cm.feats.filter(x => CM_GROUP[x.id] === g.g).map(x => `${MM.FEAT_NAMES[x.id]} ${x.id === 'streak' ? U.signed(x.z, 0) : zs(x.z)}${rd[x.id] || ''}`).join(', ');
+      rows += row(CM_GNAME[g.g], fs, `${g.effect >= 0 ? '+' : ''}${(g.effect * 100).toFixed(1)} pts`, g.effect > 0.002 ? 'pos' : g.effect < -0.002 ? 'neg' : '');
+    }
+    rows += row('<b>Comprehensive model</b>', `ridge-logistic for minute ${cm.e}, fitted on ${coef.blocks.toLocaleString()} blocks (${new Date(coef.trainFrom * 1000).toLocaleDateString()}–${new Date(coef.trainTo * 1000).toLocaleDateString()})`, `<b>${U.pct(cm.pUp, 1)} Up</b>`);
+    $('cmTbl').innerHTML = '<tr><th>Signal group</th><th>Reading now</th><th>Effect on P(Up)</th></tr>' + rows;
+  }
+  // ---- model test results (static, from the walk-forward research run) ----
+  function renderModelTests() {
+    const c = KB.M15COEF; if (!c || st._mtDone) return; st._mtDone = true; const t = c.test, f4 = x => x.toFixed(4);
+    const d0 = new Date(t.window.from * 1000).toLocaleDateString(), d1 = new Date(t.window.to * 1000).toLocaleDateString();
+    let h = `<p class="small muted">Strict walk-forward: models refit every 30 days on earlier blocks only, tested on the next 30 days. Out-of-sample window ${d0} – ${d1} (${t.window.days} days, ${t.byE.all.model.n.toLocaleString()} forecasts = every 15-min block × each minute 0–14). Outcome = Coinbase BRTI proxy (agrees with Kalshi's actual result ${t.kalshi.proxyAgree}% of the time).</p>`;
+    h += '<table class="tbl"><tr><th>Minute in block</th><th>Coin flip</th><th>Vol bands (current)</th><th>Vol bands recalibrated</th><th>Comprehensive</th><th>Accuracy (model)</th></tr>';
+    for (const e of ['0', '1', '5', '10', '14', 'all']) { const b = t.byE[e]; h += `<tr><td>${e === 'all' ? 'All 0–14' : e}</td><td>${f4(b.coin.ll)}</td><td>${f4(b.volraw.ll)}</td><td>${f4(b.volcal.ll)}</td><td><b>${f4(b.model.ll)}</b></td><td>${b.model.acc}% <span class="muted">(vol ${b.volraw.acc}%)</span></td></tr>`; }
+    h += `</table><p class="small muted">Log loss (lower is better). Gain over current vol bands: ${(t.gainCI.vsVolraw.mean * 1e3).toFixed(2)}×10⁻³ (95% CI ${(t.gainCI.vsVolraw.ci95[0] * 1e3).toFixed(2)}–${(t.gainCI.vsVolraw.ci95[1] * 1e3).toFixed(2)}); over recalibrated bands ${(t.gainCI.vsVolcal.mean * 1e3).toFixed(2)}×10⁻³ (CI ${(t.gainCI.vsVolcal.ci95[0] * 1e3).toFixed(2)}–${(t.gainCI.vsVolcal.ci95[1] * 1e3).toFixed(2)}). Real but small: about 0.1–0.2% better.</p>`;
+    h += '<h4>Against Kalshi\'s own prices (last ' + c.rating.edgeDays + ' days, real 1-minute quotes)</h4><table class="tbl"><tr><th>Minute</th><th>Forecasts</th><th>Kalshi mid</th><th>Comprehensive</th><th>Vol bands</th></tr>';
+    for (const e of ['1', '5', '10', '14', 'all']) { const b = t.kalshi.byE[e]; if (b) h += `<tr><td>${e === 'all' ? 'All' : e}</td><td>${b.n.toLocaleString()}</td><td><b>${f4(b.market.ll)}</b></td><td>${f4(b.model.ll)}</td><td>${f4(b.volraw.ll)}</td></tr>`; }
+    h += '</table><p class="small muted">The Kalshi market price is a better forecaster than the model at every minute. Any edge comes from the minutes when the two disagree.</p>';
+    h += '<h4>Bet rating levels (edge after fee vs the Kalshi ask)</h4><table class="tbl"><tr><th>Rating</th><th>Edge</th><th>Bets</th><th>Won</th><th>Avg price</th><th>P&amp;L / contract</th><th>95% CI</th></tr>';
+    for (const L of c.rating.edge) h += `<tr><td>${STAR(L.r)}</td><td>${L.lo <= -1 ? '≤ 0' : (L.lo * 100).toFixed(0) + ' – ' + (L.hi >= 1 ? '∞' : (L.hi * 100).toFixed(0))} pts</td><td>${L.n.toLocaleString()}</td><td>${L.win}%</td><td>${(L.avgPrice * 100).toFixed(1)}¢</td><td class="${L.pnlPerBet > 0 ? 'green' : 'red'}">${L.pnlPerBet >= 0 ? '+' : ''}${(L.pnlPerBet * 100).toFixed(2)}¢</td><td>${(L.ci95[0] * 100).toFixed(1)} to ${(L.ci95[1] * 100).toFixed(1)}¢</td></tr>`;
+    const fb = t.firstBet['0.05'];
+    h += `</table><p class="small muted">Every minute 1–14 of every contract counted (so bets on one contract are correlated; CIs bootstrap by contract). One bet per contract at the first minute with ≥ 5 pts edge: ${fb.n.toLocaleString()} bets, ${fb.win}% won, ${(fb.pnlPerBet * 100).toFixed(2)}¢/contract (CI ${(fb.ci95[0] * 100).toFixed(1)} to ${(fb.ci95[1] * 100).toFixed(1)}¢). <b>No level is statistically profitable yet</b>; ≤ 0 pts reliably loses (fees and spread).</p>`;
+    h += '<h4>Confidence levels (all ' + t.window.days + ' days, how often the favored side won)</h4><table class="tbl"><tr><th>Level</th><th>Model confidence</th><th>Forecasts</th><th>Share</th><th>Hit rate</th></tr>';
+    const lv = c.rating.levels; lv.forEach((L, i) => { h += `<tr><td>${L.r}</td><td>${(L.min * 100).toFixed(0)}${i < lv.length - 1 ? '–' + (lv[i + 1].min * 100).toFixed(0) : '+'}%</td><td>${L.n.toLocaleString()}</td><td>${(L.share * 100).toFixed(0)}%</td><td><b>${(L.hitRate * 100).toFixed(1)}%</b></td></tr>`; });
+    h += '</table><p class="small muted">Confidence tracks the hit rate closely (well calibrated), but Kalshi\'s price already reflects it: favored-side asks averaged ' + t.kalshi.byRating.map(x => `${x.r}: ${(x.avgAsk * 100).toFixed(0)}¢ vs ${(x.hit * 100).toFixed(0)}% won`).join(', ') + '.</p>';
+    h += '<h4>By market type at block start (all minutes)</h4><table class="tbl"><tr><th>Type</th><th>Forecasts</th><th>Vol bands</th><th>Comprehensive</th><th>Minute-0 accuracy (model / vol)</th></tr>';
+    for (const [k, v] of Object.entries(t.byType)) h += `<tr><td>${KB.R.NAME[k]}</td><td>${v.model.n.toLocaleString()}</td><td>${f4(v.volraw.ll)}</td><td>${f4(v.model.ll)}</td><td>${v.e0.acc}% / ${v.e0vol.acc}%</td></tr>`;
+    h += '</table>';
+    h += '<h4>Calibration (predicted → observed Up rate)</h4><p class="small">' + t.calib.filter(b => b.n).map(b => `${Math.round(b.p * 100)}→${Math.round(b.y * 100)}% <span class="muted">(${(b.n / 1000).toFixed(0)}k)</span>`).join(' · ') + '</p>';
+    h += `<h4>What mattered</h4><p class="small">Kept: volatility-band distance (most of the signal), momentum 1–60 min, EMA 15 / EMA 5×60 cross / EMA 60 slope, previous blocks and streak, polynomial fits. Mostly <b>mean reversion</b>: after a rise over the last 15–60 minutes (or an up previous block) the rest of the block leans slightly down, and vice versa. <b>Dropped</b> (no out-of-sample gain or worse): same-time-of-day up rates (7/30/90/180 d), weekday × time slot, market type, 1h/4h/24h z-scores. Previous 5-signal ensemble vs this model over the last 30 days (log loss at minutes 1/5/10): ${['1', '5', '10'].map(e => `${f4(t.existing[e].existing.ll)} vs <b>${f4(t.existing[e].model.ll)}</b>`).join(', ')}.</p>`;
+    $('mtBody').innerHTML = h;
   }
 
   // ---- prediction graph ----
@@ -1200,7 +1297,7 @@
     $('stNote').innerHTML = `<b>Reading the table:</b> “Up %” is the share of the previous ${days} days on which the ending at that time was above the ending 15 minutes earlier (the same question a KXBTC15M “up” contract asks). With n = ${stats.slots[0].n} days per slot, a slot needs about ${Math.ceil(100 * (0.5 + 1.96 * 0.5 / Math.sqrt(Math.max(1, ss.n))) - 50) } points of skew from 50% to be significant at p<0.05 on its own; ${pSig} of 96 slots are flagged * here, and about ${(96 * 0.05).toFixed(0)} would be by chance alone, so single-slot skews are weak evidence (and BTC trends in multi-day regimes, which makes days correlated). Heat: green = mostly up, red = mostly down. Streak includes today when the ending has passed. Smallest sample: n = ${nmin}. Not financial advice.`;
   }
 
-  function renderM15New(q) { try { ensTick(); if (st.ens && st.ens.model && !st.fitGrid && !st.fitBusy && st.cLong) startFitGrid(); if (!st.fitGrid && !st.fitBusy && st.cLong && st.longFrom != null && st.longFrom < Date.now() / 1000 - 40 * 3600) startFitGrid(); renderDecision(q); renderPred(q); renderSame(); } catch (e) { console.error(e); } }
+  function renderM15New(q) { try { ensTick(); if (st.ens && st.ens.model && !st.fitGrid && !st.fitBusy && st.cLong) startFitGrid(); if (!st.fitGrid && !st.fitBusy && st.cLong && st.longFrom != null && st.longFrom < Date.now() / 1000 - 40 * 3600) startFitGrid(); renderDecision(q); renderModelTests(); renderPred(q); renderSame(); } catch (e) { console.error(e); } }
 
   // ---------- Stats tab: market types + same-time / weekday slot statistics ----------
   const R = KB.R, SX_DAYS = 368; // 360-day window + 7 days of market-type lookback + 1

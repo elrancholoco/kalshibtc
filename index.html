@@ -111,10 +111,19 @@
       <div class="dec-side down"><div class="lbl">DOWN · settles below</div><div class="huge red" id="dcDown">—</div><div class="small" id="dcDownMk">—</div></div>
       <div class="dec-rating"><div class="lbl">Bet rating (1–5)</div><div class="stars" id="dcStars">—</div><div class="dec-rec" id="dcRec">—</div><div class="small muted" id="dcRatingWhy"></div></div>
     </div>
+    <div class="small cm-line" id="cmLine">Comprehensive model loading…</div>
+    <div class="table-wrap"><table class="tbl cm-tbl" id="cmTbl"></table></div>
+    <details class="old-ens"><summary class="small"><span id="dcOldSum">Previous 5-signal ensemble</span> <span class="muted">(kept for comparison)</span></summary>
     <div class="table-wrap"><table class="tbl dec-why" id="dcWhy"></table></div>
     <div class="small muted" id="dcCheck">Ensemble calibration check loading…</div>
-    <div class="warnbox" id="dcDisc">Not financial advice. Edges are unvalidated: historical Kalshi quotes are not available, so the rating’s edge component (model probability minus the current ask and fee) has never been backtested; only the probabilities themselves have been checked (see the calibration line above). Prediction markets can lose money.</div>
+    </details>
+    <div class="warnbox" id="dcDisc">Not financial advice. The rating was backtested against 31 days of real Kalshi 1-minute quotes: no rating level is statistically profitable yet (see Model test results), and the Kalshi price itself forecasts slightly better than the model. Prediction markets can lose money.</div>
   </div>
+
+  <!-- MODEL TEST RESULTS -->
+  <details class="card collapsible" id="mtCard"><summary><b>Model test results</b> <span class="muted small">(walk-forward backtest of the comprehensive model, rating levels vs real Kalshi prices)</span></summary>
+    <div id="mtBody" class="mt-body small muted">Loading…</div>
+  </details>
 
   <!-- PREDICTION GRAPH (new) -->
   <div class="card" id="predCard">
@@ -359,6 +368,8 @@
 <script src="js/forecast.js"></script>
 <script src="js/sametime.js"></script>
 <script src="js/regime.js"></script>
+<script src="js/m15model.js"></script>
+<script src="js/m15coef.js"></script>
 <script src="js/predict.js"></script>
 <script src="js/charts.js"></script>
 <script src="js/app.js"></script>

@@ -62,3 +62,18 @@ the bounce from it; price vs a rising/falling 24h EMA. Rules, in order (threshol
 
 If both corrections apply, the more recent extreme wins. Slot stats rank by the Wilson 95% lower bound and mark
 Bonferroni / Benjamini-Hochberg-FDR significance (exact binomial, vs 50% and vs the type's base up rate).
+
+## 15-min comprehensive model (KXBTC15M)
+
+The 15-min decision panel uses one ridge-logistic model per elapsed minute (0–14) of the current block (`js/m15model.js`, coefficients in `js/m15coef.js`).
+Inputs, all computed from data at or before the decision time: the volatility-band probability (spot vs price to beat, 60-min realized vol; unpenalized),
+1h/24h vol ratio, momentum over 1/5/15/30/60 min, price vs EMA 15, EMA 5 − EMA 60, EMA 60 slope, previous two blocks and the up/down streak,
+a 30-min linear and a 60-min quadratic fit projected to the close. Same-time-of-day rates, weekday × slot rates, market type and 1h/4h/24h z-scores
+were tested and dropped (no out-of-sample gain).
+
+Walk-forward test (refit every 30 days on earlier data, 309 out-of-sample days, `research/`): log loss 0.4674 vs 0.4685 for the plain volatility bands
+(small but significant gain, about 0.1–0.2%). Against 31 days of real Kalshi 1-minute quotes the market mid was the better forecaster (0.4694 vs 0.4735).
+The 1–5 bet rating is the fee-adjusted edge vs the live Kalshi ask (≤0, 0–2, 2–5, 5–10, >10 pts); the tested P&L per level is shown in the app. No level
+was statistically profitable over the 31-day test.
+
+Refit: `cd research && node fetch1m.js 370 && node fetchKalshi.js 30 && node build.js && ONLY_SEL=1 SEL=volx,mom,ema,prev,poly LAMBDA=3000 node evaluate.js && cp oos.json oos_sel_3000.json && node existing.js 30 && node report.js && node edge.js && node final.js`

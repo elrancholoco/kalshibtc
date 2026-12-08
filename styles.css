@@ -154,3 +154,16 @@ details.collapsible[open]>summary{margin-bottom:10px}
 .badge-low{font-size:10px;color:#e3b341;border:1px solid #5a4a1a;border-radius:5px;padding:0 4px;margin-left:4px}
 .sx-sub{font-size:12px;color:var(--muted);margin:6px 0 4px;font-weight:650}
 @media (max-width:760px){.sx-cur{grid-template-columns:1fr}}
+
+/* comprehensive model */
+.cm-line { margin: 10px 0 6px; line-height: 1.5; }
+details.old-ens { margin-top: 8px; }
+details.old-ens > summary { cursor: pointer; color: var(--muted, #8b949e); }
+.mt-body h4 { margin: 14px 0 6px; color: var(--text, #e6edf3); }
+.mt-body .tbl td, .mt-body .tbl th { white-space: nowrap; }
+.mt-body .tbl { margin-bottom: 4px; }
+.cm-tbl { width: 100%; table-layout: fixed; }
+.cm-tbl th, .cm-tbl td { text-align: left !important; white-space: normal !important; vertical-align: top; }
+.cm-tbl th:nth-child(1), .cm-tbl td:nth-child(1) { width: 32%; }
+.cm-tbl th:nth-child(3), .cm-tbl td:nth-child(3) { width: 14%; text-align: right !important; }
+.cm-tbl td.pos { color: var(--green, #3fb950); } .cm-tbl td.neg { color: var(--red, #f85149); }

@@ -7,3 +7,5 @@ node_modules/
 .idea/
 .vscode/
 screenshots/
+research/*.json
+research/*.log
