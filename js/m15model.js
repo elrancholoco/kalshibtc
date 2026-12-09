@@ -19,11 +19,14 @@
     prev: ['pb1', 'pb2', 'streak'],
     tod: ['t7', 't30', 't90', 't180'],
     wd: ['wds'],
+    vflow: ['upv15', 'upv60', 'vwm15', 'vz15'],
     type: ['ty_rising', 'ty_declining', 'ty_lrc', 'ty_dc', 'ty_variable']
   };
-  MM.GROUP_NAMES = { vol: 'Distance from price to beat (volatility bands)', mom: 'Momentum (1/5/15/30/60 min)', ema: 'EMA 15 / EMA 5×60 cross / EMA 60 slope', poly: 'Polynomial fits (30-min linear, 60-min quadratic)', z: 'Z-scores 1h / 4h / 24h', prev: 'Previous blocks & streak', tod: 'Same-time up rate 7/30/90/180 d', wd: 'Weekday × time-slot up rate', type: 'Market type' };
-  MM.FEAT_NAMES = { lv: 'Volatility-band probability (log-odds)', vr: 'Vol ratio 1h/24h', lvvr: 'Vol-band × vol ratio', m1: 'Momentum 1 min', m5: 'Momentum 5 min', m15: 'Momentum 15 min', m30: 'Momentum 30 min', m60: 'Momentum 60 min', ema15: 'Price vs EMA 15', cross: 'EMA 5 − EMA 60', e60s: 'EMA 60 slope', lin30: '30-min linear fit', q60: '60-min quadratic fit', z1h: 'Z 1h', z4h: 'Z 4h', z24h: 'Z 24h', pb1: 'Previous block', pb2: 'Block before that', streak: 'Up/down streak', t7: 'Same time 7 d', t30: 'Same time 30 d', t90: 'Same time 90 d', t180: 'Same time 180 d', wds: 'Weekday × slot', ty_rising: 'Type: Rising', ty_declining: 'Type: Declining', ty_lrc: 'Type: Large-rise correction', ty_dc: 'Type: Declining correction', ty_variable: 'Type: Variable' };
+  MM.GROUP_NAMES = { vol: 'Distance from price to beat (volatility bands)', mom: 'Momentum (1/5/15/30/60 min)', ema: 'EMA 15 / EMA 5×60 cross / EMA 60 slope', poly: 'Polynomial fits (30-min linear, 60-min quadratic)', z: 'Z-scores 1h / 4h / 24h', prev: 'Previous blocks & streak', tod: 'Same-time up rate 7/30/90/180 d', wd: 'Weekday × time-slot up rate', type: 'Market type', vflow: 'Coinbase volume flow (up-volume share 15/60 min, volume-weighted momentum, volume level)' };
+  MM.FEAT_NAMES = { lv: 'Volatility-band probability (log-odds)', vr: 'Vol ratio 1h/24h', lvvr: 'Vol-band × vol ratio', m1: 'Momentum 1 min', m5: 'Momentum 5 min', m15: 'Momentum 15 min', m30: 'Momentum 30 min', m60: 'Momentum 60 min', ema15: 'Price vs EMA 15', cross: 'EMA 5 − EMA 60', e60s: 'EMA 60 slope', lin30: '30-min linear fit', q60: '60-min quadratic fit', z1h: 'Z 1h', z4h: 'Z 4h', z24h: 'Z 24h', pb1: 'Previous block', pb2: 'Block before that', streak: 'Up/down streak', t7: 'Same time 7 d', t30: 'Same time 30 d', t90: 'Same time 90 d', t180: 'Same time 180 d', wds: 'Weekday × slot', ty_rising: 'Type: Rising', ty_declining: 'Type: Declining', ty_lrc: 'Type: Large-rise correction', ty_dc: 'Type: Declining correction', ty_variable: 'Type: Variable', upv15: 'Up-volume share 15 min', upv60: 'Up-volume share 60 min', vwm15: 'Volume-weighted momentum 15 min', vz15: 'Volume 15 min vs 24 h avg' };
   MM.ALL = Object.values(MM.GROUPS).flat();
+  // shipped feature selection (walk-forward chosen); vflow added 2026-12-09
+  MM.SEL = ['lv', 'vr', 'lvvr', ...MM.GROUPS.mom, ...MM.GROUPS.ema, ...MM.GROUPS.prev, ...MM.GROUPS.poly, ...MM.GROUPS.vflow];
   MM.normCdf = x => { const t = 1 / (1 + 0.2316419 * Math.abs(x)), d = 0.3989422804 * Math.exp(-x * x / 2), p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return x > 0 ? 1 - p : p; };
 
   // realized per-minute log vol over the last w returns ending at index k
@@ -75,6 +78,7 @@
     f.z4h = clamp(lr(spot, cl[k - 240]) / (sig24 * Math.sqrt(240)), -5, 5);
     f.z24h = clamp(lr(spot, cl[k - 1440]) / (sig24 * Math.sqrt(1440)), -5, 5);
     Object.assign(f, MM.blockFeats(ctx || {}, sig));
+    const vf = MX.vol({ cl, op: opt.op, v: opt.v }, k, sig); for (const id of MM.GROUPS.vflow) f[id] = vf[id] || 0;
     f._sig = sig; f._sig24 = sig24; f._sT = sT;
     return f;
   };
@@ -91,5 +95,37 @@
     let r = 1; for (const L of lv) if (conf >= L.min) r = L.r;
     return { rating: r, side: p >= 0.5 ? 'UP' : 'DOWN', conf, level: lv.find(L => L.r === r) || null };
   };
+  // ---- KB.MX: longer-term trend + volume features (research + live). S = {cl, op, v} arrays by bar END index (forward-filled).
+  const MX = { IDS: ['t120', 't240', 't720', 't1440', 'e240s', 'e1440s', 'pe1440', 'tdir', 'vz15', 'vz60', 'upv15', 'upv60', 'vwm15', 'spike'],
+    GROUPS: { trend: ['t120', 't240', 't720', 't1440'], tema: ['e240s', 'e1440s', 'pe1440', 'tdir'], vlev: ['vz15', 'vz60', 'spike'], vflow: ['upv15', 'upv60', 'vwm15'] },
+    NAMES: { t120: 'Trend 2 h', t240: 'Trend 4 h', t720: 'Trend 12 h', t1440: 'Trend 24 h', e240s: 'EMA 4 h slope', e1440s: 'EMA 24 h slope', pe1440: 'Price vs EMA 24 h', tdir: '24 h trend direction', vz15: 'Volume 15 min vs 24 h', vz60: 'Volume 60 min vs 24 h', upv15: 'Up-volume share 15 min', upv60: 'Up-volume share 60 min', vwm15: 'Volume-weighted momentum 15 min', spike: 'Volume spike (5 min)' } };
+  MX.features = function (S, k, spot, Tsec, sig60) {
+    const cl = S.cl, op = S.op, v = S.v; if (k < 1442) return null;
+    const sig24 = MM.sig(cl, k, 1440); if (!(sig24 > 0)) return null; const sig = sig60 > 0 ? sig60 : MM.sig(cl, k, 60);
+    const lr = (a, b) => Math.log(a / b), f = {};
+    for (const m of [120, 240, 720, 1440]) f['t' + m] = clamp(lr(spot, cl[k - m]) / (sig24 * Math.sqrt(m)), -5, 5);
+    const e240 = ema(cl, k, 240, Math.min(k, 1440)), e240p = ema(cl, k - 60, 240, Math.min(k - 60, 1440));
+    const e1440 = ema(cl, k, 1440, Math.min(k, 2880)), e1440p = ema(cl, k - 240, 1440, Math.min(k - 240, 2880));
+    f.e240s = clamp(lr(e240, e240p) / (sig24 * Math.sqrt(60)), -5, 5);
+    f.e1440s = clamp(lr(e1440, e1440p) / (sig24 * Math.sqrt(240)), -5, 5);
+    f.pe1440 = clamp(lr(spot, e1440) / (sig24 * Math.sqrt(1440)), -5, 5);
+    f.tdir = spot >= cl[k - 1440] ? 1 : -1;
+    Object.assign(f, MX.vol(S, k, sig));
+    return f;
+  };
+  // volume features from Coinbase 1-min bars: S = {cl, op, v}; zeros when volume is unavailable
+  MX.vol = function (S, k, sig) {
+    const cl = S.cl, op = S.op, v = S.v, f = {};
+    if (v && op && k >= 1442 && sig > 0) { let tot = 0; for (let i = k - 1439; i <= k; i++) tot += v[i] || 0; const per = tot / 1440, ok = per > 0;
+      const sum = (a, b) => { let s = 0, u = 0, w = 0; for (let i = a; i <= b; i++) { const x = v[i] || 0; s += x; if (cl[i] >= op[i]) u += x; w += x * Math.log(cl[i] / cl[i - 1]); } return [s, u, w]; };
+      const [s15, u15, w15] = sum(k - 14, k), [s60, u60] = sum(k - 59, k); let mx5 = 0; for (let i = k - 4; i <= k; i++) mx5 = Math.max(mx5, v[i] || 0);
+      f.vz15 = ok ? clamp(Math.log((s15 / 15 + 1e-9) / per), -3, 3) : 0; f.vz60 = ok ? clamp(Math.log((s60 / 60 + 1e-9) / per), -3, 3) : 0;
+      f.spike = ok ? clamp(Math.log((mx5 + 1e-9) / per), -3, 4) : 0;
+      f.upv15 = s15 > 0 ? 2 * u15 / s15 - 1 : 0; f.upv60 = s60 > 0 ? 2 * u60 / s60 - 1 : 0;
+      f.vwm15 = ok ? clamp(w15 / per / (sig * Math.sqrt(15)), -5, 5) : 0;
+    } else for (const id of ['vz15', 'vz60', 'spike', 'upv15', 'upv60', 'vwm15']) f[id] = 0;
+    return f;
+  };
+  KB.MX = MX;
   KB.MM = MM;
 })(typeof window !== 'undefined' ? window.KB : globalThis.KB);

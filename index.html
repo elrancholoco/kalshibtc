@@ -109,7 +109,7 @@
     <div class="dec-main">
       <div class="dec-side up"><div class="lbl">UP · settles ≥ price to beat</div><div class="huge green" id="dcUp">—</div><div class="small" id="dcUpMk">—</div></div>
       <div class="dec-side down"><div class="lbl">DOWN · settles below</div><div class="huge red" id="dcDown">—</div><div class="small" id="dcDownMk">—</div></div>
-      <div class="dec-rating"><div class="lbl">Bet rating (−4…+4 · + UP / − DOWN)</div><div class="stars" id="dcStars">—</div><div class="dec-rec" id="dcRec">—</div><div class="small muted" id="dcRatingWhy"></div></div>
+      <div class="dec-rating"><div class="lbl">Bet rating (−4…+4 · + UP / − DOWN · smoothed)</div><div class="stars" id="dcStars">—</div><div class="dec-rec" id="dcRec">—</div><div class="small muted" id="dcRatingWhy"></div></div>
     </div>
     <div class="small cm-line" id="cmLine">Comprehensive model loading…</div>
     <div class="table-wrap"><table class="tbl cm-tbl" id="cmTbl"></table></div>
@@ -118,7 +118,7 @@
     <div class="table-wrap"><table class="tbl dec-why" id="dcWhy"></table></div>
     <div class="small muted" id="dcCheck">Ensemble calibration check loading…</div>
     </details>
-    <div class="warnbox" id="dcDisc">Not financial advice. On the <span id="dcDiscDays">available</span> days of real Kalshi 1-minute quotes, the −4 and −3 levels (bet DOWN with &gt;10 and 5–10 pts of edge after fees) had a 95% range above zero, but 9 levels were tested, so this can be a chance result; no UP level is proven (see Model test results). The Kalshi price itself forecasts better than the model. Prediction markets can lose money.</div>
+    <div class="warnbox" id="dcDisc">Not financial advice. On the <span id="dcDiscDays">available</span> days of real Kalshi 1-minute quotes, <span id="dcDiscProven">the −4 and −3 levels (bet DOWN with &gt;10 and 5–10 pts of edge after fees) had a 95% range above zero</span>, but 9 levels were tested, so this can be a chance result (see Model test results). The Kalshi price itself forecasts better than the model. Prediction markets can lose money.</div>
   </div>
 
   <!-- MODEL TEST RESULTS -->

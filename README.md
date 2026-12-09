@@ -68,14 +68,22 @@ Bonferroni / Benjamini-Hochberg-FDR significance (exact binomial, vs 50% and vs 
 The 15-min decision panel uses one ridge-logistic model per elapsed minute (0–14) of the current block (`js/m15model.js`, coefficients in `js/m15coef.js`).
 Inputs, all computed from data at or before the decision time: the volatility-band probability (spot vs price to beat, 60-min realized vol; unpenalized),
 1h/24h vol ratio, momentum over 1/5/15/30/60 min, price vs EMA 15, EMA 5 − EMA 60, EMA 60 slope, previous two blocks and the up/down streak,
-a 30-min linear and a 60-min quadratic fit projected to the close. Same-time-of-day rates, weekday × slot rates, market type and 1h/4h/24h z-scores
-were tested and dropped (no out-of-sample gain).
+a 30-min linear and a 60-min quadratic fit projected to the close, and (since Dec 9, 2026) Coinbase volume flow: up-volume share over 15 and 60 min,
+volume-weighted 15-min momentum and 15-min volume vs the 24 h average (volume features use the last complete 1-minute bar). Same-time-of-day rates,
+weekday × slot rates, market type, 1h/4h/24h z-scores, longer-term trend (2/4/12/24 h, EMA 4 h / 24 h slope, 24 h direction) were tested and dropped
+(no out-of-sample gain).
 
-Walk-forward test (refit every 30 days on earlier data, 309 out-of-sample days, `research/`): log loss 0.4674 vs 0.4685 for the plain volatility bands
+Walk-forward test (refit every 30 days on earlier data, 310 out-of-sample days, `research/`): log loss 0.4672 vs 0.4685 for the plain volatility bands
 (small but significant gain, about 0.1–0.2%). Against 31 days of real Kalshi 1-minute quotes the market mid was the better forecaster (0.4694 vs 0.4735).
 The bet rating is a 9-point scale from −4 to +4: the sign is the side (+ = bet UP, − = bet DOWN) and the magnitude is the model's fee-adjusted edge
 over the live Kalshi ask on that side: 1 = (0, 2] pts, 2 = (2, 5], 3 = (5, 10], 4 = >10 pts; 0 = no positive edge on either side (no bet).
-Over 39 days of real Kalshi quotes (Nov 1 – Dec 8, 2026) the −4 and −3 levels had a 95% range above zero; with 9 levels tested that can be chance.
+Since Dec 9, 2026 the headline rating is **smoothed**: an EMA (α 0.3 per minute) of the fee-adjusted YES and NO edges over the current contract's
+completed minutes (Kalshi 1-minute bid/ask closes) plus the live edge; the instantaneous rating is shown small beside it. It changes level 2.98 vs
+6.89 times per contract and flips side 0.21 vs 1.14 times per contract. Smoothing the probability alone made flicker and profit worse (the ask keeps moving).
+Over 40 days of real Kalshi quotes (Nov 1 – Dec 9, 2026) the smoothed −4 and −3 levels had a 95% range above zero; with 9 levels tested that can be chance.
+One bet per contract at the first |rating| ≥ 3: +1.28¢/contract (946 bets, CI −1.7 to 4.3¢), not proven.
+Longer-term trend features (2 h–24 h) did not help walk-forward; Coinbase volume flow did (log-loss change −2.8×10⁻⁴, CI −4.4 to −1.2). Kalshi volume /
+open-interest change did not help (+2.4×10⁻⁴, CI −0.3 to 5.7; 39 days). The Kalshi taker-side trade-flow test is pending (trades not yet downloaded). Kalshi's public trades are anonymous (no trader IDs), so individual players' strategies cannot be reviewed.
 
 ### Weekly model check
 
@@ -86,7 +94,7 @@ cd kalshibtc-deploy && node research/weekly-refit.js        # add --skip-fetch t
 Data lives in `$KB_DATA` (default `/workspace/kalshibtc-model/`): `m1.json` (Coinbase 1-min, 370 days) and `kalshi.json` (all settled KXBTC15M
 contracts with 1-min quotes since Nov 1, 2026). Both fetches are incremental. The script then rebuilds the feature rows, runs the walk-forward test,
 compares the shipped coefficients with a challenger fitted on blocks before the shipped model's `trainedThrough` on the later blocks, re-tests the
-−4…+4 rating on all Kalshi quotes, and re-runs the regime comparison. It replaces the coefficients in `js/m15coef.js` only if the challenger is at
+−4…+4 rating on all Kalshi quotes, and re-runs the regime comparison. runs the Kalshi trade-flow test (`research/flow.js`, if Kalshi volume / trades data exist) and the feature/smoothing summary (`research/summarize.js`). It replaces the coefficients in `js/m15coef.js` if the feature set changed, or only if the challenger is at
 least as accurate on the held-out blocks (log loss and Brier both no worse) and at least 3 days of blocks exist after the shipped `trainedThrough`.
 Either way it updates `meta.lastChecked` and refreshes the test tables. It writes `research/weekly-report-latest.md` and does **not** commit or deploy:
 review the report, then commit, push and deploy by hand on Railway (`connect-service-source` on `elrancholoco/kalshibtc@main`) and Render
@@ -96,4 +104,4 @@ signal table and at the top of "Model test results".
 
 Regime test: `node regimes.js` (per market type / volatility tercile / both, shrunk toward the global model) and `node pooled.js` (pooled vs per-minute): no regime split beat the global per-minute model out of sample, so it is what ships.
 
-Refit: `cd research && node fetch1m.js 370 && node fetchKalshi.js 30 && node build.js && ONLY_SEL=1 SEL=volx,mom,ema,prev,poly LAMBDA=3000 node evaluate.js && cp oos.json oos_sel_3000.json && node existing.js 30 && node report.js && node edge.js && node final.js`
+Refit: `cd research && node fetch1m.js 370 && node fetchKalshi.js 30 && node build.js && ONLY_SEL=1 SEL=volx,mom,ema,prev,poly,vflow LAMBDA=3000 node evaluate.js && cp oos.json oos_sel_3000.json && node existing.js 30 && node report.js && node edge.js && node final.js`

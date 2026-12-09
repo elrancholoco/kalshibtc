@@ -116,7 +116,7 @@
     return (j.candlesticks || []).map(c => {
       const b = num(c.yes_bid && c.yes_bid.close_dollars), a = num(c.yes_ask && c.yes_ask.close_dollars);
       const p = (b > 0 && a > 0 && a - b <= 0.15) ? (b + a) / 2 : num(c.price && c.price.close_dollars);
-      return { t: c.end_period_ts, p };
+      return { t: c.end_period_ts, p, b, a };
     }).filter(x => x.p != null);
   };
 

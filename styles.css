@@ -170,3 +170,7 @@ details.old-ens > summary { cursor: pointer; color: var(--muted, #8b949e); }
 .cm-meta { margin: 6px 0 4px; }
 .lvl9 { font-size: 44px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
 .stars .lvl9.muted { color: var(--muted, #8b949e); }
+.lvl-raw { font-size: 13px; font-weight: 400; margin-left: 8px; vertical-align: middle; }
+.mt-body tr.hl td { background: rgba(88,166,255,0.10); }
+#mtBody .tbl th, #mtBody .tbl td { padding: 6px 5px; }
+#mtBody { overflow-x: auto; }

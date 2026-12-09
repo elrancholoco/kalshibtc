@@ -4,7 +4,7 @@
 const fs = require('fs'), vm = require('vm'); const { KB, fit, ll } = require('./lib'); const MM = KB.MM;
 const DATA = process.cwd(), REPO = require('path').join(__dirname, '..');
 vm.runInThisContext(fs.readFileSync(REPO + '/js/m15coef.js', 'utf8')); const SHIP = KB.M15COEF;
-const SEL = ['lv', 'vr', 'lvvr', ...MM.GROUPS.mom, ...MM.GROUPS.ema, ...MM.GROUPS.prev, ...MM.GROUPS.poly], LAMBDA = 3000, MIN_DAYS = +(process.env.MIN_DAYS || 14);
+const SEL = MM.SEL, LAMBDA = 3000, MIN_DAYS = +(process.env.MIN_DAYS || 14);
 const { cols: rc, meta } = JSON.parse(fs.readFileSync(DATA + '/rows.json')); const n = meta.C.length;
 const cols = SEL.map(id => Float64Array.from(rc[id])), y = Uint8Array.from(meta.up), C = meta.C, E = meta.e;
 const trainedThrough = (SHIP.meta && SHIP.meta.trainedThrough) || SHIP.trainTo, last = Math.max(...C.slice(-50));

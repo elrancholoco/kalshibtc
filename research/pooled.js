@@ -1,6 +1,6 @@
 // Single pooled model across all minutes (with minute interactions on the vol-band term) vs per-minute models, same walk-forward.
 const fs = require('fs'); const { KB, fit, predict, ll } = require('./lib'); const MM = KB.MM;
-const SEL = ['lv', 'vr', 'lvvr', ...MM.GROUPS.mom, ...MM.GROUPS.ema, ...MM.GROUPS.prev, ...MM.GROUPS.poly];
+const SEL = MM.SEL;
 const { cols: rc, meta } = JSON.parse(fs.readFileSync('rows.json')); const n = meta.C.length, C = meta.C, E = meta.e, y = Uint8Array.from(meta.up);
 const base = SEL.map(id => Float64Array.from(rc[id]));
 const lvE = Float64Array.from(rc.lv, (v, i) => v * E[i] / 14), lvE2 = Float64Array.from(rc.lv, (v, i) => v * (E[i] / 14) ** 2), eT = Float64Array.from(E, e => e / 14);

@@ -1,6 +1,6 @@
 // Fit the shipped per-minute models on ALL data (selected features, lambda 3000, vol-band log-odds unpenalized) -> js/m15coef.js
 const fs = require('fs'); const { KB, fit } = require('./lib'); const MM = KB.MM;
-const SEL = ['lv', 'vr', 'lvvr', ...MM.GROUPS.mom, ...MM.GROUPS.ema, ...MM.GROUPS.prev, ...MM.GROUPS.poly], LAMBDA = 3000;
+const SEL = MM.SEL, LAMBDA = 3000;
 const { cols: rc, meta } = JSON.parse(fs.readFileSync('rows.json')); const n = meta.C.length;
 const cols = SEL.map(id => Float64Array.from(rc[id])), y = Uint8Array.from(meta.up);
 const models = [];
@@ -10,8 +10,9 @@ const R = JSON.parse(fs.readFileSync('results.json')), EG = JSON.parse(fs.readFi
 const RG = JSON.parse(fs.readFileSync('regimes.json')), PO = JSON.parse(fs.readFileSync('pooled.json'));
 const r5 = x => +x.toFixed(5);
 const regimes = { overall: Object.fromEntries(Object.entries(RG.overall).map(([k, v]) => [k, { ll: r5(v.ll), brier: r5(v.brier), n: v.n }])), byType: Object.fromEntries(Object.entries(RG.byType).filter(([k]) => ['global', 'type@1000', 'vol@1000', 'typevol@1000', 'type@10000'].includes(k)).map(([k, v]) => [k, Object.fromEntries(Object.entries(v).map(([t, x]) => [t, { ll: r5(x.ll), n: x.n }]))])), pooled: { pooled: r5(PO.pooled), perMinute: r5(PO.perMinute), blend: 0.46732, blendCI: [-0.26e-4, 1.76e-4], n: PO.n } };
-const coef = { version: 1, fitted: new Date().toISOString(), lambda: LAMBDA, trainFrom: meta.C[0], trainTo: meta.C[n - 1], blocks: new Set(meta.C).size, features: SEL,
-  dropped: ['z', 'tod', 'wd', 'type'], models,
+let research = null; try { research = JSON.parse(fs.readFileSync('research.json')); } catch (e) { }
+const coef = { version: 2, research, fitted: new Date().toISOString(), lambda: LAMBDA, trainFrom: meta.C[0], trainTo: meta.C[n - 1], blocks: new Set(meta.C).size, features: SEL,
+  dropped: ['z', 'tod', 'wd', 'type', 'long-term trend 2-24h', 'volume level/spike'], models,
   rating: { edge: EG.buckets.map(b => ({ r: b.r, lo: b.lo, hi: b.hi, n: b.n, markets: b.markets, win: b.win, avgPrice: b.avgPrice, pnlPerBet: b.pnlPerBet, roi: b.roi, ci95: b.ci95 })), edgeDays: EG.days, edgeFrom: EG.from, edgeTo: EG.to,
     levels: R.rating.map(L => ({ r: L.r, min: L.min, n: L.n, hitRate: L.hitRate, conf: L.conf, share: L.share })) },
   test: { window: R.window, byE: R.byE, gainCI: R.gainCI, byType: R.byType, calib: R.calib, existing: R.existing, kalshi: { proxyAgree: R.kalshi.proxyAgree, byE: R.kalshi.byE, byRating: R.kalshi.byRating }, regimes, firstBet: { '0.02': EG['firstBet>0.02'], '0.05': EG['firstBet>0.05'], '0.1': EG['firstBet>0.1'] } } };

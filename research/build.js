@@ -2,9 +2,9 @@
 const fs = require('fs'); const { KB } = require('./lib'); const MM = KB.MM, R = KB.R, U = KB.U;
 const raw = JSON.parse(fs.readFileSync('m1.json')); const ts = Object.keys(raw).map(Number).sort((a, b) => a - b);
 const t0 = ts[0] + 60, N = (ts[ts.length - 1] + 60 - t0) / 60 + 1;
-const cl = new Float64Array(N), o4 = new Float64Array(N).fill(NaN), have = new Uint8Array(N);
-for (const t of ts) { const r = raw[t], k = (t + 60 - t0) / 60; cl[k] = r[3]; o4[k] = (r[0] + r[1] + r[2] + r[3]) / 4; have[k] = 1; }
-let last = NaN; for (let k = 0; k < N; k++) { if (have[k]) last = cl[k]; else cl[k] = last; }
+const cl = new Float64Array(N), o4 = new Float64Array(N).fill(NaN), have = new Uint8Array(N), op = new Float64Array(N), vv = new Float64Array(N);
+for (const t of ts) { const r = raw[t], k = (t + 60 - t0) / 60; cl[k] = r[3]; op[k] = r[0]; vv[k] = r[4] || 0; o4[k] = (r[0] + r[1] + r[2] + r[3]) / 4; have[k] = 1; }
+let last = NaN; for (let k = 0; k < N; k++) { if (have[k]) last = cl[k]; else { cl[k] = last; op[k] = last; } }
 const idxOf = t => (t - t0) / 60;
 const endAt = m => { const k = idxOf(m); return k >= 0 && k < N && have[k] ? o4[k] : null; };
 console.log('bars', ts.length, 'dense', N, 'missing', N - ts.length);
@@ -31,7 +31,7 @@ for (const B of blocks) {
   const ctx = { prev, streak, tod, wd: [wu, wn], type: typeAt(C - 900) };
   for (let e = 0; e <= 14; e++) {
     const tf = C - 900 + 60 * e, k = idxOf(tf); if (k < 1500 || !have[k]) continue;
-    const f = MM.features(cl, k, cl[k], B.a, C - tf, ctx); if (!f) continue;
+    const f = MM.features(cl, k, cl[k], B.a, C - tf, ctx, { op, v: vv }); if (!f) continue;
     for (const id of MM.ALL) cols[id].push(f[id]);
     meta.C.push(C); meta.e.push(e); meta.up.push(B.up); meta.type.push(ctx.type || 'na'); meta.slot.push(B.slot); meta.sig.push(f._sig);
   }

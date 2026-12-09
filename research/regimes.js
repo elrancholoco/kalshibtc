@@ -1,6 +1,6 @@
 // Regime-specific models vs the global model, same walk-forward (expanding window, 30-day refits), shrinkage toward the global fit.
 const fs = require('fs'); const { KB, fit, ll } = require('./lib'); const MM = KB.MM;
-const SEL = ['lv', 'vr', 'lvvr', ...MM.GROUPS.mom, ...MM.GROUPS.ema, ...MM.GROUPS.prev, ...MM.GROUPS.poly], LG = 3000;
+const SEL = MM.SEL, LG = 3000;
 const ES = (process.env.ES || '0,1,5,10,14').split(',').map(Number), LAMS = (process.env.LAMS || '100,1000,10000').split(',').map(Number);
 const { cols: rc, meta } = JSON.parse(fs.readFileSync('rows.json')); const n = meta.C.length;
 const cols = SEL.map(id => Float64Array.from(rc[id])), y = Uint8Array.from(meta.up), C = meta.C, E = meta.e, TY = meta.type, SG = Float64Array.from(meta.sig);
