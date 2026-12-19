@@ -25,6 +25,7 @@
   <button data-page="m15">15-Min</button>
   <button data-page="endings">Endings</button>
   <button data-page="trends">Trends</button>
+  <button data-page="hourend">Hour-End</button>
   <button data-page="stats">Stats</button>
   <button data-page="track">Track record</button>
   <button data-page="tools">Alerts &amp; What-if</button>
@@ -271,6 +272,44 @@
   </div>
 </section>
 
+<!-- HOUR-END TRENDS: up/down in the last 15/10/5/2/1 min of each hour, weekday vs all-days average -->
+<section class="page" id="page-hourend">
+  <div class="card">
+    <div class="chart-head"><h3>Hour-end trends <span class="tag proxy">Up / Down in the last 15 · 10 · 5 · 2 · 1 min of each hour · ET</span></h3></div>
+    <div class="he-controls">
+      <div class="he-ctl"><span class="muted small">Weekday</span><div class="seg he-wd" id="heWd"></div></div>
+      <label class="he-ctl"><span class="muted small">Hour</span><select id="heHour"></select></label>
+      <label class="he-ctl" id="heWinWrap"><span class="muted small">Window (all-hours view)</span><select id="heWin"></select></label>
+    </div>
+    <div class="he-controls he-filters">
+      <span class="muted small">Averages:</span>
+      <label class="he-ctl"><span class="muted small">Weekends (Sat &amp; Sun)</span><select id="heWknd"><option value="in">Include weekends</option><option value="ex">Exclude weekends</option></select></label>
+      <label class="he-ctl"><span class="muted small">US federal holidays</span><select id="heHol"><option value="in">Include holidays</option><option value="ex">Exclude holidays</option></select></label>
+    </div>
+    <div class="small" id="heFilterInfo"></div>
+    <div class="small muted" id="heInfo"></div>
+  </div>
+  <div class="card">
+    <div class="chart-head"><h3 id="heChartTitle">Trend</h3></div>
+    <div class="chart-wrap he-chart"><canvas id="heChart"></canvas></div>
+    <div class="legend small" id="heLegend"></div>
+    <div class="small muted" id="heChartSub"></div>
+  </div>
+  <div class="card">
+    <h3 id="heCardsTitle">Probabilities</h3>
+    <div class="he-cards" id="heCards"></div>
+    <h3 id="heSelTitle" style="margin-top:12px"></h3>
+    <div class="table-wrap" id="heSelTable"></div>
+  </div>
+  <div class="card">
+    <details class="collapsible" id="heAllBox" open><summary><h3 id="heAllTitle" style="display:inline">All 24 hours</h3> <span class="small muted">(tap an hour to select it)</span></summary>
+      <div class="he-controls" style="margin:4px 0 6px"><label class="he-ctl"><span class="muted small">Window</span><select id="heWin2"></select></label></div>
+      <div class="table-wrap he-allwrap" id="heAllTable"></div>
+    </details>
+  </div>
+  <div class="card"><div class="small muted" id="heNote"></div></div>
+</section>
+
 <!-- STATS: market types + same-time / weekday slot statistics -->
 <section class="page" id="page-stats">
   <div class="card sx-cur" id="sxCur"><div class="muted">Loading market-type history…</div></div>
@@ -372,6 +411,8 @@
 <script src="js/m15model.js"></script>
 <script src="js/m15coef.js"></script>
 <script src="js/predict.js"></script>
+<script src="js/hourend-data.js"></script>
+<script src="js/hourend.js"></script>
 <script src="js/charts.js"></script>
 <script src="js/app.js"></script>
 </body>

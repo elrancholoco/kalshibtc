@@ -24,6 +24,8 @@ const f5 = x => x == null ? '—' : x.toFixed(5), c2 = x => (x >= 0 ? '+' : '') 
   say(`Weekly refit started ${today}; shipped model updated ${dET(prevMeta.modelUpdated || shipped.fitted)}, trained through ${dET(prevMeta.trainedThrough || shipped.trainTo)}`);
   if (!SKIP_FETCH) { run('fetch1m.js', ['370']); run('fetchKalshi.js'); }
   run('build.js');
+  // refresh the Hour-End Trends page data (js/hourend-data.js) from the same 1-minute candles; failure does not stop the model check
+  try { say(run('hourend-build.js').trim()); } catch (e) { say('  hourend-build.js failed (ignored): ' + e.message); }
   run('evaluate.js', [], { ONLY_SEL: '1', SEL: 'volx,mom,ema,prev,poly,vflow', LAMBDA: '3000' }); fs.copyFileSync(DATA + '/oos.json', DATA + '/oos_sel_3000.json');
   // research studies: Kalshi trade flow (if Kalshi volume/OI or trades data exist) and the feature/smoothing summary
   if (fs.existsSync(DATA + '/flow.js') || fs.existsSync(path.join(__dirname, 'flow.js'))) { try { run('flow.js'); } catch (e) { say('  flow.js failed (ignored): ' + e.message); } }

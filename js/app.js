@@ -1477,7 +1477,7 @@
     const p = S.page;
     try {
       if (p === 'price') renderPrice(c); else if (p === 'updown') renderUpDown(c); else if (p === 'ladder') renderLadder(c);
-      else if (p === 'm15') { renderM15(); renderM15New(compute15()); } else if (p === 'endings') renderEnd(); else if (p === 'trends') renderTrends(c); else if (p === 'stats') renderStats(); else if (p === 'tools') { renderWhatIf(c); }
+      else if (p === 'm15') { renderM15(); renderM15New(compute15()); } else if (p === 'endings') renderEnd(); else if (p === 'trends') renderTrends(c); else if (p === 'stats') renderStats(); else if (p === 'hourend' && KB.HE) KB.HE.render(); else if (p === 'tools') { renderWhatIf(c); }
       else if (p === 'model') renderModelText();
     } catch (e) { console.error(e); }
     checkAlerts(c); logLive(c);
